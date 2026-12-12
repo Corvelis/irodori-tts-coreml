@@ -16,21 +16,36 @@ tags:
 
 # Irodori TTS v5 Small MF Core ML
 
-Irodori TTS v5 Small MFをCore MLに変換したコミュニティ版です。iOS 18以降のiPhoneとmacOS 15以降のApple Silicon Macで動作するSwift Packageとサンプルアプリを用意しています。
+iPhone（iOS 18以降）とApple Silicon Mac（macOS 15以降）で、日本語の音声を端末内で生成するCore MLモデルです。
 
-| フォルダー | 内容 | 目安 |
-| --- | --- | --- |
-| int8/ | DiTと本文・話し方・参照音声の条件エンコーダーを重みのみINT8で圧縮 | 約1.46 GiB |
-| fp16/ | 比較用のFP16モデル | 約2.23 GiB |
+## 使い方
 
-[コードとサンプルアプリ](https://github.com/Corvelis/irodori-tts-coreml)の IrodoriTTSV5 製品に対応します。「モデル」で希望する版を取得してください。distribution.json はファイル単位の容量とSHA-256を記録します。アプリは各ファイルを検証し、同一の重みをハードリンクで共有してからモデルを利用可能にします。ダウンロードに必要な正確なバイト数は [release.json](release.json) に記載しています。
+1. [GitHubのv5 Preview](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0-beta.1)のサンプルアプリをXcodeで起動します。
+2. **モデル** タブで **INT8** を選び、**Hugging Faceからダウンロード** を押します。
+3. **合成** タブで日本語の文章を入力し、**合成** を押します。ささやきなどのタグや参照音声も使えます。
 
-使用するモデルは v0.1.0 のリビジョンを指定します。日本語の読み上げ、タグによる部分的な話し方の変更、Style caption、参照音声が使えます。本文が処理枠を超える場合は区間ごとに合成して連結します。
+| モデル | ダウンロード容量 | 用途 |
+| --- | ---: | --- |
+| INT8 | 約1.46 GiB | 初めて使うとき |
+| FP16 | 約2.23 GiB | INT8と聴き比べるとき |
 
-iPhone 17 ProのINT8版で、事前ロード後の実測例は通常音声でRTF 0.049・ピーク450 MiB、ささやきでRTF 0.057・ピーク448 MiBでした。RTFは合成時間を音声の長さで割った値です。処理時間とメモリは入力、参照音声、実行するCore MLの形状、端末によって変わります。
+[サンプルアプリの使い方](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0-beta.1/docs/V5.md) · [Swift Packageのコード例](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0-beta.1/docs/V5.md#swift-package)
 
-出典と変換内容は [provenance.json](provenance.json)、部品別ライセンスは [NOTICE](NOTICE) と LICENSES/ に記載しています。利用許可のある参照音声を使用してください。[元モデルと利用条件](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF)
+## 速度の目安
+
+iPhone 17 ProのINT8版で、事前ロード後に計測した例です。
+
+| 入力 | RTF | ピークRAM |
+| --- | ---: | ---: |
+| 通常の読み上げ | 0.049 | 450 MiB |
+| ささやき | 0.057 | 448 MiB |
+
+RTFは合成時間を音声の長さで割った値です。速度とメモリ使用量は、端末や文章、参照音声によって変わります。
+
+## バージョンとライセンス
+
+モデルの配布版は `v0.1.0` です。対応するSwift Packageの製品は **IrodoriTTSV5** です。使用許可のある参照音声を使ってください。[モデルの出典](provenance.json) · [部品別ライセンス](NOTICE) · [元モデルの利用条件](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF)
 
 ## English
 
-Community Core ML conversion of Irodori TTS v5 Small MF. Use the IrodoriTTSV5 Swift Package or the sample for iPhone (iOS 18+) and Apple Silicon Mac (macOS 15+). Select INT8 or FP16 from the app's Models tab. The installer verifies SHA-256 digests and reconstructs shared weights before the model can be used. See [provenance.json](provenance.json) and [NOTICE](NOTICE) for sources and component licenses.
+A community Core ML conversion of Irodori TTS v5 Small MF for iPhone (iOS 18+) and Apple Silicon Mac (macOS 15+). In the sample app's **モデル** tab, download INT8 (about 1.46 GiB) or FP16 (about 2.23 GiB). Use **合成** to generate speech and **ダウンロード版を削除** to free storage. [Sample app and Swift Package setup](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0-beta.1/docs/V5.en.md)
