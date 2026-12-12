@@ -2,6 +2,34 @@ import IrodoriTTSV5
 import AVFoundation
 import SwiftUI
 
+struct SynthesisHistory {
+    struct Summary {
+        let count: Int
+        let belowTarget: Int
+        let median: Double
+        let p95: Double
+
+        init?(_ values: [Double]) {
+            guard !values.isEmpty else { return nil }
+            let sorted = values.sorted()
+            count = sorted.count
+            belowTarget = sorted.prefix { $0 < 0.05 }.count
+            median = (sorted[(count - 1) / 2] + sorted[count / 2]) / 2
+            p95 = sorted[(95 * count - 1) / 100] // nearest rank
+        }
+    }
+
+    private var recent: [(rtf: Double, total: Double)] = []
+    var synthesis: Summary? { Summary(recent.map(\.rtf)) }
+    var includingLoad: Summary? { Summary(recent.map(\.total)) }
+
+    mutating func record(rtf: Double, total: Double) {
+        guard rtf.isFinite, total.isFinite else { return }
+        if recent.count == 50 { recent.removeFirst() }
+        recent.append((rtf, total))
+    }
+}
+
 @MainActor
 final class TrialViewModel: ObservableObject {
     struct Installation: Equatable {
@@ -49,6 +77,8 @@ final class TrialViewModel: ObservableObject {
     @Published private(set) var previousClip: Preview?
     @Published private(set) var candidate: Clip?
     @Published private(set) var metrics: IrodoriV5Metrics?
+    @Published private(set) var measuringPreload = false
+    @Published private(set) var history = SynthesisHistory()
     @Published private(set) var ready = false
     @Published private(set) var installations = [Installation]()
     @Published private(set) var activeModel: Installation?
@@ -102,7 +132,10 @@ final class TrialViewModel: ObservableObject {
         status = "設定を変更しました。事前ロードで合成の準備ができます。"
     }
 
+    func clearHistory() { history = SynthesisHistory() }
+
     private func resetEngine() {
+        clearHistory()
         metrics = nil
         warmed = false
         // Release the previous session and its cached plans, keeping saved audio available.
@@ -226,6 +259,7 @@ final class TrialViewModel: ObservableObject {
             let request = try self.makeRequest(text: self.text.isEmpty ? Self.defaultText : self.text, style: self.style,
                                                seed: self.seed, reference: self.selectedReference)
             self.metrics = try await self.engine.preload(request)
+            self.measuringPreload = true
             self.warmed = true
             self.status = "現在の設定でウォームアップしました。"
         }
@@ -237,8 +271,10 @@ final class TrialViewModel: ObservableObject {
             let result = try await self.engine.synthesize(request)
             let clip = try await self.saveClip(result, style: request.style, previous: self.currentClip?.url)
             self.currentClip = clip
+            self.measuringPreload = false
             self.metrics = result.metrics
             self.play(clip.url)
+            self.history.record(rtf: result.metrics.rtf, total: result.metrics.totalRTF)
         }
     }
 

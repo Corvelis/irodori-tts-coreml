@@ -116,7 +116,7 @@ struct TrialView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("高速デコード", isOn: Binding(get: { model.useWideDecoder },
                                                           set: model.chooseWideDecoder))
-                        Text("よく使う長さの文章で事前ロードしてください。長さを変えると初回の待ち時間やRAMが増えることがあります。")
+                        Text("入力に合う小さな計算枠を選び、長めの音声はまとめて波形に戻します。短文では効果が小さく、長さを変えると初回の待ち時間やRAMが増えることがあります。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .disabled(model.busy)
@@ -153,7 +153,30 @@ struct TrialView: View {
                     .disabled(model.busy)
                 }
                 if let metrics = model.metrics {
-                    MetricsCard(metrics: metrics)
+                    MetricsCard(metrics: metrics, preload: model.measuringPreload)
+                }
+                if let synthesis = model.history.synthesis, let total = model.history.includingLoad {
+                    section {
+                        HStack {
+                            Text("直近\(synthesis.count)回の合成").font(.headline)
+                            Spacer()
+                            Button("集計をリセット", action: model.clearHistory)
+                                .font(.footnote).disabled(model.busy)
+                        }
+                        Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
+                            GridRow {
+                                Text("RTF").gridColumnAlignment(.leading)
+                                Text("0.05未満")
+                                Text("中央値")
+                                Text("P95")
+                            }.foregroundStyle(.secondary)
+                            historyRow("合成", synthesis)
+                            historyRow("ロード込", total)
+                        }
+                        .font(.footnote.monospacedDigit())
+                        Text("最大50回。事前ロード・参照候補の作成・保存・再生を除きます。P95は遅い側の目安で、20回未満では最大値です。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -374,16 +397,26 @@ private struct AudioActions: View {
     }
 }
 
+private func historyRow(_ title: String, _ summary: SynthesisHistory.Summary) -> some View {
+    GridRow {
+        Text(title)
+        Text("\(summary.belowTarget)/\(summary.count)")
+        Text(String(format: "%.4f", summary.median))
+        Text(String(format: "%.4f", summary.p95))
+    }
+}
+
 private struct MetricsCard: View {
     let metrics: IrodoriV5Metrics
+    var preload = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         section {
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("RTF").font(.caption.weight(.semibold))
-                    Text(metrics.rtf, format: .number.precision(.fractionLength(3)))
+                    Text(preload ? "事前ロード時の合成 RTF" : "合成 RTF").font(.caption.weight(.semibold))
+                    Text(metrics.rtf, format: .number.precision(.fractionLength(4)))
                         .font(.system(.title, design: .rounded, weight: .heavy)).monospacedDigit()
                 }
                 Spacer()
@@ -401,7 +434,7 @@ private struct MetricsCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if metrics.loadMS >= 1 {
                         metric("ロード込みの処理時間", metrics.elapsedMS)
-                        Text(String(format: "ロード込み RTF %.3f", metrics.totalRTF)).monospacedDigit()
+                        Text(String(format: "ロード込み RTF %.4f", metrics.totalRTF)).monospacedDigit()
                     }
                     metric("追加のモデルロード", metrics.loadMS)
                     metric("参照音声の準備", metrics.referenceMS)
