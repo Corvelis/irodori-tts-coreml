@@ -53,6 +53,7 @@ final class TrialViewModel: ObservableObject {
     @Published private(set) var installations = [Installation]()
     @Published private(set) var activeModel: Installation?
     @Published private(set) var warmed = false
+    @Published private(set) var useWideDecoder = UserDefaults.standard.bool(forKey: "trialWideDecoder")
     @Published private(set) var activity: String?
     @Published private(set) var status: String?
     @Published private(set) var currentBytes = IrodoriV5Memory.current()
@@ -93,6 +94,22 @@ final class TrialViewModel: ObservableObject {
 
     var busy: Bool { activity != nil }
 
+    func chooseWideDecoder(_ enabled: Bool) {
+        guard !busy, activeModel?.format == .int8, enabled != useWideDecoder else { return }
+        useWideDecoder = enabled
+        UserDefaults.standard.set(enabled, forKey: "trialWideDecoder")
+        resetEngine()
+        status = "設定を変更しました。事前ロードで合成の準備ができます。"
+    }
+
+    private func resetEngine() {
+        metrics = nil
+        warmed = false
+        // Release the previous session and its cached plans, keeping saved audio available.
+        engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library,
+                                 useWideDecoder: useWideDecoder && activeModel?.format == .int8)
+    }
+
     func chooseModel(_ format: IrodoriV5ModelVariant) {
         guard !busy, installations.contains(where: { $0.format == format }) else { return }
         UserDefaults.standard.set(format.rawValue, forKey: "trialWeightFormat")
@@ -126,13 +143,9 @@ final class TrialViewModel: ObservableObject {
                 previousClip = Preview(label: label, seed: clip.result.seed, url: clip.url)
             }
             currentClip = nil
-            metrics = nil
-            warmed = false
             status = nil
             activeModel = next
-            // Release the previous session, including its reference and style
-            // caches. Never keep two sets of Core ML weights resident.
-            engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library)
+            resetEngine()
             #if os(iOS)
             for choice in choices {
                 var folder = choice.url

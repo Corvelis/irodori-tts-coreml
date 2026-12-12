@@ -20,9 +20,9 @@ private final class TrialSession {
     var styleCache: (String, TrialCondition)?
     var referenceCache: (ReferenceFile, TrialCondition)?
 
-    init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool) throws {
+    init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool, useWideDecoder: Bool) throws {
         models = try TrialModels(root: modelDirectory, componentOverrides: componentOverrides)
-        decoder = TrialDecoder(models: models, conversation: conversation)
+        decoder = TrialDecoder(models: models, conversation: conversation, useWideDecoder: useWideDecoder)
         tokenizer = try V5PlainTextTokenizer(url: modelDirectory.appendingPathComponent("tokenizer.json"))
         textEmbeddings = try TrialEmbeddings(url: modelDirectory.appendingPathComponent("text-embeddings.f2"))
         dit = try TrialDiT(models: models)
@@ -154,13 +154,18 @@ public actor IrodoriV5Engine {
     private let library: IrodoriV5ReferenceLibrary?
     private let componentOverrides: URL?
     private let conversation: Bool
+    private let useWideDecoder: Bool
     private var session: TrialSession?
 
-    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil) {
+    /// On iOS, useWideDecoder enables larger INT8 decoder windows for longer
+    /// segments. Mixing short and long inputs can keep an extra plan resident.
+    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
+                useWideDecoder: Bool = false) {
         self.modelDirectory = modelDirectory
         self.library = referenceLibrary
         self.componentOverrides = nil
         self.conversation = false
+        self.useWideDecoder = useWideDecoder
     }
 
     init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool = false) {
@@ -168,12 +173,13 @@ public actor IrodoriV5Engine {
         self.library = nil
         self.componentOverrides = componentOverrides
         self.conversation = conversation
+        self.useWideDecoder = false
     }
 
     private func getSession() throws -> TrialSession {
         if let session { return session }
         let loaded = try TrialSession(modelDirectory: modelDirectory, componentOverrides: componentOverrides,
-                                      conversation: conversation)
+                                      conversation: conversation, useWideDecoder: useWideDecoder)
         session = loaded
         return loaded
     }
@@ -343,7 +349,10 @@ import Foundation
 public actor IrodoriV5Engine {
     public let modelDirectory: URL
 
-    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil) {
+    /// On iOS, useWideDecoder enables larger INT8 decoder windows for longer
+    /// segments. Mixing short and long inputs can keep an extra plan resident.
+    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
+                useWideDecoder: Bool = false) {
         self.modelDirectory = modelDirectory
     }
 

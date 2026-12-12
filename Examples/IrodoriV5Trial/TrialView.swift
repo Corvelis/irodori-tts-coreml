@@ -111,6 +111,17 @@ struct TrialView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled(model.busy)
+                #if os(iOS) && !targetEnvironment(macCatalyst)
+                if model.activeModel?.format == .int8 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("高速デコード", isOn: Binding(get: { model.useWideDecoder },
+                                                          set: model.chooseWideDecoder))
+                        Text("数秒以上の音声向け。短文と交互に使うとRAMが増えることがあります。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .disabled(model.busy)
+                }
+                #endif
                 HStack(spacing: 10) {
                     Button(action: model.preload) {
                         Label("事前ロード", systemImage: "bolt.circle")

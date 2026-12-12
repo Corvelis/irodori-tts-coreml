@@ -6,7 +6,9 @@ import Foundation
 private struct DecoderSignal {
     let width: Int
     let channels: Int
-    var data: [Float]
+    // The ANE decoder takes and returns Float16. Narrow the CPU output once,
+    // then copy overlapping windows without round-tripping through Float32.
+    var data: [Float16]
 
     init(width: Int, channels: Int) {
         self.width = width
@@ -33,10 +35,8 @@ private struct DecoderSignal {
                 for channel in 0..<dataChannels {
                     let row = target + channel * dataWidth + offset
                     let source = input + channel * channelStride + crop * sampleStride
-                    if sampleStride == 1 {
-                        memcpy(row, source, length * 4)
-                    } else {
-                        for position in 0..<length { row[position] = source[position * sampleStride] }
+                    for position in 0..<length {
+                        row[position] = Float16(source[position * sampleStride])
                     }
                 }
             case .float16:
@@ -44,7 +44,11 @@ private struct DecoderSignal {
                 for channel in 0..<dataChannels {
                     let row = target + channel * dataWidth + offset
                     let source = input + channel * channelStride + crop * sampleStride
-                    for position in 0..<length { row[position] = Float(source[position * sampleStride]) }
+                    if sampleStride == 1 {
+                        memcpy(row, source, length * MemoryLayout<Float16>.stride)
+                    } else {
+                        for position in 0..<length { row[position] = source[position * sampleStride] }
+                    }
                 }
             default:
                 throw IrodoriV5Error.model("DACVAE の出力型が一致しません。")
@@ -57,21 +61,27 @@ private struct DecoderSignal {
 struct TrialDecoder {
     let models: TrialModels
     var conversation = false
+    var useWideDecoder = false
 
     // Each new ANE function can cost seconds to load. Reuse two overlapping
     // window sizes in conversation, including for the warm-up utterance.
     private func firstStage(frames: Int) throws -> (MLModel, Int) {
+        let widths = models.manifest.stage1Widths
         let limit: Int
         if conversation {
             limit = frames < 24 ? 13 : 24
         } else if models.manifest.isINT8 {
-            // Cache at most three stage-1 specializations for the entire trial.
-            // decode() overlaps the tiles and discards the convolution halo.
-            limit = frames >= 28 ? 28 : (frames >= 24 ? 24 : 13)
+            let compact = frames >= 28 ? 28 : (frames >= 24 ? 24 : 13)
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            // A 114-frame utterance takes two f64 calls instead of six f28
+            // calls. Keep the original context and never pad a short clip.
+            limit = useWideDecoder && frames >= 64 && widths.contains(64) ? 64 : compact
+            #else
+            limit = compact
+            #endif
         } else {
             limit = frames
         }
-        let widths = models.manifest.stage1Widths
         guard let width = widths.last(where: { $0 <= limit }) ?? widths.first(where: { $0 <= frames }) else {
             throw IrodoriV5Error.model("音声デコーダーの幅が見つかりません。")
         }
@@ -114,14 +124,14 @@ struct TrialDecoder {
         let stage2 = try decode(stage1, with: model2, width: width2, halo: 5, scale: 10, outputChannels: 384)
         let width3 = !conversation && frames == 28 ? 3360 : 1536
         let model3 = try models.model("decoder_stage_3_2d_fixed_w\(width3)", units: .cpuAndNeuralEngine, slot: "decoder3")
-        return try decode(stage2, with: model3, width: width3, halo: 10, scale: 16, outputChannels: 1).data
+        return try decode(stage2, with: model3, width: width3, halo: 10, scale: 16, outputChannels: 1).data.map(Float.init)
     }
 
     private func decode(_ source: DecoderSignal, with model: MLModel, width: Int, halo: Int,
                         scale: Int, outputChannels: Int) throws -> DecoderSignal {
         guard width <= source.width, width > halo * 2,
               let dtype = model.modelDescription.inputDescriptionsByName["stage_input"]?.multiArrayConstraint?.dataType,
-              dtype == .float16 || dtype == .float32 else {
+              dtype == .float16 else {
             throw IrodoriV5Error.model("DACVAE の入力サイズが一致しません。")
         }
         let input = try trialArray([1, source.channels, 1, width], dtype)
@@ -139,18 +149,10 @@ struct TrialDecoder {
             try autoreleasepool {
                 source.data.withUnsafeBufferPointer { buffer in
                     let inputData = buffer.baseAddress!
-                    if dtype == .float32 {
-                        let destination = input.dataPointer.assumingMemoryBound(to: Float.self)
-                        for channel in 0..<source.channels {
-                            memcpy(destination + channel * width, inputData + channel * source.width + left, width * 4)
-                        }
-                    } else {
-                        let destination = input.dataPointer.assumingMemoryBound(to: Float16.self)
-                        for channel in 0..<source.channels {
-                            let target = destination + channel * width
-                            let row = inputData + channel * source.width + left
-                            for position in 0..<width { target[position] = Float16(row[position]) }
-                        }
+                    let destination = input.dataPointer.assumingMemoryBound(to: Float16.self)
+                    for channel in 0..<source.channels {
+                        memcpy(destination + channel * width, inputData + channel * source.width + left,
+                               width * MemoryLayout<Float16>.stride)
                     }
                 }
                 let prediction = try model.prediction(from: provider)
