@@ -16,6 +16,7 @@
   },
   "compiler": "Xcode 27.2 (27B52)",
   "runtimeManifestVersion": 2,
+  "optionalInt8DiT": [{"frames": 64, "context": 96}, {"frames": 128, "context": 32}],
   "samplingSteps": 4,
   "sampleRate": 48000,
   "textTokensPerSegment": [32, 64],

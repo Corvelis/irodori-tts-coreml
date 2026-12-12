@@ -15,7 +15,59 @@ from prepare_render_models import DIT_FUNCTIONS, compile_package
 
 CONDITIONS = ("text-condition", "style-condition", "speaker-condition")
 DIT_NAMES = tuple(name for _, _, name in DIT_FUNCTIONS)
+SHORT_PLANS = ((64, 96, "dit-f64k96"), (128, 32, "dit-f128k32"))
 WEIGHT = Path("weights/weight.bin")
+
+
+def export_short_plan(model, frames, context, name, output, temp):
+    """Specialize only the v5 128x96 graph, retaining the same quantized blobs."""
+    import coremltools as ct
+
+    spec = model.get_spec()
+    inputs = {item.name: list(item.type.multiArrayType.shape) for item in spec.description.input}
+    if inputs.get("noise") != [1, 128, 32] or inputs.get("keys") != [12, 20, 96, 64]:
+        raise ValueError("Expected the v5 128x96 DiT graph")
+    dims = {128: frames, 96: context, 224: frames + context}
+
+    def resize(values):
+        for index, size in enumerate(values):
+            if size in dims:
+                values[index] = dims[size]
+
+    def resize_type(t):
+        for dim in t.tensorType.dimensions:
+            if dim.constant.size in dims:
+                dim.constant.size = dims[dim.constant.size]
+
+    def resize_constant(value):
+        resize_type(value.type)
+        # Only reshape vectors and slice ends depend on sequence length.
+        values = value.immediateValue.tensor.ints.values
+        if any(x in dims for x in values):
+            if not (list(values) in ([1, 128, 1280], [1, 10, 128, 64], [1, 128, 20, 64])
+                    or (len(values) == 4 and list(values[1:]) == [20, 96, 64])):
+                raise ValueError(f"Unexpected DiT shape constant {list(values)}")
+            resize(values)
+
+    for item in [*spec.description.input, *spec.description.output]:
+        resize(item.type.multiArrayType.shape)
+    function = spec.mlProgram.functions["main"]
+    for argument in function.inputs:
+        resize_type(argument.type)
+    for block in function.block_specializations.values():
+        for op in block.operations:
+            for out in op.outputs:
+                resize_type(out.type)
+            for value in op.attributes.values():
+                resize_constant(value)
+            for binding in op.inputs.values():
+                for arg in binding.arguments:
+                    if arg.HasField("value"):
+                        resize_constant(arg.value)
+    with TemporaryDirectory(dir=temp) as scratch:
+        package = Path(scratch) / f"{name}.mlpackage"
+        ct.utils.save_spec(spec, str(package), weights_dir=model.weights_dir)
+        compile_package(package, output)
 
 
 def quantize_dit(source: Path, name: str, output: Path, temp: Path):
@@ -30,7 +82,11 @@ def quantize_dit(source: Path, name: str, output: Path, temp: Path):
     model = ct.models.MLModel(str(source), skip_model_load=True)
     with TemporaryDirectory(dir=temp) as scratch:
         package = Path(scratch) / f"{name}.mlpackage"
-        optimize.linear_quantize_weights(model, config).save(str(package))
+        quantized = optimize.linear_quantize_weights(model, config)
+        if name == "dit":
+            for frames, context, variant in SHORT_PLANS:
+                export_short_plan(quantized, frames, context, variant, output, temp)
+        quantized.save(str(package))
         compile_package(package, output)
 
 
@@ -93,11 +149,17 @@ def pack(args, output: Path, temp: Path):
         else:
             clone(entry, output / entry.name)
 
+    verify_shapes = list(DIT_FUNCTIONS)
     if args.compiled:
+        for shape in SHORT_PLANS:
+            if (args.compiled / f"{shape[2]}.mlmodelc").is_dir():
+                replace.add(f"{shape[2]}.mlmodelc")
+                verify_shapes.append(shape)
         for name in replace:
             shutil.copytree(args.compiled / name, output / name, copy_function=clone)
     else:
         quantize_conditions(args, output, temp)
+        verify_shapes.extend(SHORT_PLANS)
         for frames, context, name in DIT_FUNCTIONS:
             source = args.compact if context == 96 else args.render / f"dit-{frames}x{context}/dit-fp16.mlpackage"
             quantize_dit(source, name, output, temp)
@@ -106,7 +168,7 @@ def pack(args, output: Path, temp: Path):
 
     common = output / "dit.mlmodelc" / WEIGHT
     digest = sha256(common)
-    for frames, context, name in DIT_FUNCTIONS:
+    for frames, context, name in verify_shapes:
         directory = output / f"{name}.mlmodelc"
         inputs = verify_model(directory)
         weight = directory / WEIGHT

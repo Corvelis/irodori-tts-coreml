@@ -17,28 +17,32 @@ private final class TrialSession {
     let dit: TrialDiT
     let lengthPredictor: TrialDuration
     var styleEmbeddings: TrialEmbeddings?
+    // Cache only the last short text condition (at most 1.94 MiB).
+    // Token IDs include delivery tags. Seed, style and voice are applied later.
+    var lastText: (ids: [Int], condition: TrialCondition)?
     var styleCache: (String, TrialCondition)?
     var referenceCache: (ReferenceFile, TrialCondition)?
 
     init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool, useWideDecoder: Bool) throws {
-        models = try TrialModels(root: modelDirectory, componentOverrides: componentOverrides)
+        // Defer DiT loading until the requested frame and token counts are known.
+        models = try TrialModels(root: modelDirectory, componentOverrides: componentOverrides,
+                                 useCompactPlans: useWideDecoder)
         decoder = TrialDecoder(models: models, conversation: conversation, useWideDecoder: useWideDecoder)
         tokenizer = try V5PlainTextTokenizer(url: modelDirectory.appendingPathComponent("tokenizer.json"))
         textEmbeddings = try TrialEmbeddings(url: modelDirectory.appendingPathComponent("text-embeddings.f2"))
         dit = try TrialDiT(models: models)
         lengthPredictor = try TrialDuration(url: modelDirectory.appendingPathComponent("duration-weights.f32"))
-        // Prepare the compact ANE execution plan before running the encoders.
-        if let compact = models.manifest.ditFunctions.first {
-            _ = try models.ditModel(compact)
-        }
-        _ = try models.model("decoder_stage_0", units: .cpuOnly, slot: "decoder0")
     }
 
     func text(_ prompt: String, delivery: V5Delivery) throws -> TrialCondition {
         let ids = try tokenizer.encode(prompt, delivery: delivery)
+        if let lastText, lastText.ids == ids { return lastText.condition }
+        lastText = nil
         let wide = ids.count > TrialEmbeddings.slots && models.manifest.textTokenCapacity == 64
         let model = try models.model("text-condition", units: .cpuOnly, function: wide ? "text64" : nil, slot: "text")
-        return try textEmbeddings.encode(ids, with: model, slots: wide ? 64 : TrialEmbeddings.slots)
+        let encoded = try textEmbeddings.encode(ids, with: model, slots: wide ? 64 : TrialEmbeddings.slots)
+        if !wide { lastText = (ids, encoded) }
+        return encoded
     }
 
     func style(_ instruction: String) throws -> TrialCondition? {
@@ -157,8 +161,8 @@ public actor IrodoriV5Engine {
     private let useWideDecoder: Bool
     private var session: TrialSession?
 
-    /// On iOS, useWideDecoder enables larger INT8 decoder windows for longer
-    /// segments. Mixing short and long inputs can keep an extra plan resident.
+    /// On iOS, useWideDecoder enables wider INT8 decoder windows and uses
+    /// smaller DiT plans when available. A new input size may need a first load.
     public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
                 useWideDecoder: Bool = false) {
         self.modelDirectory = modelDirectory
@@ -349,8 +353,8 @@ import Foundation
 public actor IrodoriV5Engine {
     public let modelDirectory: URL
 
-    /// On iOS, useWideDecoder enables larger INT8 decoder windows for longer
-    /// segments. Mixing short and long inputs can keep an extra plan resident.
+    /// On iOS, useWideDecoder enables wider INT8 decoder windows and uses
+    /// smaller DiT plans when available. A new input size may need a first load.
     public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
                 useWideDecoder: Bool = false) {
         self.modelDirectory = modelDirectory

@@ -42,10 +42,7 @@ final class TrialDiT {
 
     func generate(frames: Int, seed: UInt32, conditions: [TrialCondition]) throws -> [Float] {
         let contextTokens = conditions.reduce(0) { $0 + $1.tokens }
-        guard let function = models.manifest.ditFunctions.first(where: { $0.frames >= frames && $0.context >= contextTokens }) else {
-            throw IrodoriV5Error.input("文章を短くするか、参照音声を30秒以内にしてください。")
-        }
-        let model = try models.ditModel(function)
+        let (function, model) = try models.selectDiT(frames: frames, context: contextTokens)
         let noise = try trialArray([1, function.frames, 32])
         let outputBacking = try trialArray([1, function.frames, 32])
         let options = MLPredictionOptions()

@@ -14,6 +14,9 @@ final class TrialModels {
     let root: URL
     let manifest: TrialModelManifest
     private let componentOverrides: URL?
+    // These INT8 graphs share the original weights. Keep only one active
+    // specialization per base graph, within the original two-model DiT LRU.
+    private var compactPlans = [TrialModelManifest.Function]()
     private var cached = [String: [Entry]]()
     private(set) var loadMS = 0.0
     private var usedANE = false
@@ -24,7 +27,7 @@ final class TrialModels {
         return usedGPU ? "CPU + GPU" : nil
     }
 
-    init(root: URL, componentOverrides: URL? = nil) throws {
+    init(root: URL, componentOverrides: URL? = nil, useCompactPlans: Bool = false) throws {
         self.root = root
         self.componentOverrides = componentOverrides
         let files = FileManager.default
@@ -60,6 +63,26 @@ final class TrialModels {
                 catch { if !files.fileExists(atPath: destination.path) { throw error } }
             }
         }
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        if useCompactPlans, manifest.isINT8 {
+            for (frames, context) in [(64, 96), (128, 32)] {
+                let name = "dit-f\(frames)k\(context)"
+                let directory = root.appendingPathComponent(name + ".mlmodelc")
+                guard ["coremldata.bin", "model.mil"].allSatisfy({
+                    files.fileExists(atPath: directory.appendingPathComponent($0).path)
+                }) else { continue }
+                let target = directory.appendingPathComponent("weights/weight.bin")
+                if !files.fileExists(atPath: target.path) {
+                    try? files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? files.linkItem(at: original, to: target)
+                }
+                var source = stat(), copy = stat()
+                guard lstat(original.path, &source) == 0, lstat(target.path, &copy) == 0,
+                      source.st_dev == copy.st_dev, source.st_ino == copy.st_ino else { continue }
+                compactPlans.append(.init(frames: frames, context: context, name: name))
+            }
+        }
+        #endif
         Self.shareIdenticalDecoderWeights(in: root)
     }
 
@@ -113,9 +136,32 @@ final class TrialModels {
     }
 
     @available(iOS 18.0, *)
+    func selectDiT(frames: Int, context: Int) throws -> (TrialModelManifest.Function, MLModel) {
+        guard let base = manifest.ditFunctions.first(where: { $0.frames >= frames && $0.context >= context }) else {
+            throw IrodoriV5Error.input("文章を短くするか、参照音声を30秒以内にしてください。")
+        }
+        // Only the short base graph has alternatives. Promote once to its
+        // full width when the cached plan no longer fits. Never oscillate
+        // between plans when utterance lengths change.
+        if base.name == "dit", !compactPlans.isEmpty {
+            let active = compactPlans.first { plan in
+                cached["dit"]?.contains { $0.name == plan.name } == true
+            }
+            if let choice = active ?? compactPlans.first(where: { $0.frames >= frames && $0.context >= context }),
+               choice.frames >= frames, choice.context >= context {
+                do { return (choice, try ditModel(choice)) }
+                catch { try Task.checkCancellation() }
+            }
+            if let active { cached["dit"]?.removeAll { $0.name == active.name } }
+            compactPlans.removeAll()
+        }
+        return (base, try ditModel(base))
+    }
+
+    @available(iOS 18.0, *)
     func ditModel(_ function: TrialModelManifest.Function) throws -> MLModel {
         let name = function.name
-        // INT8 uses the smaller ANE plans for all three shapes. Keep the wide
+        // Prefer ANE for INT8, including optional short plans. Keep the wide
         // FP16 plans on GPU to limit the on-device compilation cache.
         let loaded: MLModel
         if function.context == 96 || manifest.isINT8 {

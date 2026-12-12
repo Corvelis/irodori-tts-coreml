@@ -116,7 +116,7 @@ struct TrialView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("高速デコード", isOn: Binding(get: { model.useWideDecoder },
                                                           set: model.chooseWideDecoder))
-                        Text("数秒以上の音声向け。短文と交互に使うとRAMが増えることがあります。")
+                        Text("よく使う長さの文章で事前ロードしてください。長さを変えると初回の待ち時間やRAMが増えることがあります。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .disabled(model.busy)
