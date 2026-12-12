@@ -1,10 +1,10 @@
-# Irodori TTS Core ML
+# Irodori TTS v5 Small MF Core ML
 
-Irodori TTS v5 Small MFで、日本語の音声をiPhoneとMacの端末内で生成できます。ささやきなどのタグ、話し方の指定、参照音声に対応しています。
+iPhoneとMacで、日本語の音声を端末内で生成できます。ささやきなどのタグ、話し方の指定、参照音声に対応しています。
 
 **対応環境**　iOS 18以降のiPhone／macOS 15以降のApple Silicon Mac
 
-[English](docs/V5.en.md) · [Hugging Face モデル](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML) · [v4.1の使い方](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/README.md)
+[English](docs/V5.en.md) · [Hugging Face モデル](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML)
 
 ## サンプルアプリを試す
 
@@ -23,3 +23,7 @@ Xcodeの **File → Add Package Dependencies…** で `https://github.com/Corvel
 ## ライセンス
 
 このプロジェクトはコミュニティによるCore ML移植です。SDKとサンプルの新規部分はApache-2.0です。参照音声には、使用の許可を得た音声を使ってください。[コードのライセンス](LICENSE) · [モデルのライセンスと出典](Distribution/V5/NOTICE) · [元モデルの利用条件](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF)
+
+## v4.1を使う方へ
+
+Irodori TTS v4.1 Small MFのサンプルとSwift SDKは、v0.2.0のガイドから使い始められます。[v4.1の使い方](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/README.md) · [v4.1のモデル](https://huggingface.co/AILogDev/Irodori-TTS-v4.1-Small-MF-CoreML)
