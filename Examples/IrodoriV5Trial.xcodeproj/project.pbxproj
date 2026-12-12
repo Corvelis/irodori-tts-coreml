@@ -35,16 +35,15 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Irodori V5";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_UIFileSharingEnabled[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphoneos*]" = YES;
+				"INFOPLIST_FILE[sdk=iphone*]" = "IrodoriV5Trial/Info-iOS.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1.10;
+				MARKETING_VERSION = 0.1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = app.stackchan.pet.irodoriv5trial;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = app.stackchan.pet.irodoriv5trial.mac;
 				PRODUCT_NAME = IrodoriV5Trial;
@@ -61,16 +60,15 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Irodori V5";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_UIFileSharingEnabled[sdk=iphoneos*]" = YES;
-				"INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphoneos*]" = YES;
+				"INFOPLIST_FILE[sdk=iphone*]" = "IrodoriV5Trial/Info-iOS.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1.10;
+				MARKETING_VERSION = 0.1.11;
 				PRODUCT_BUNDLE_IDENTIFIER = app.stackchan.pet.irodoriv5trial;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = app.stackchan.pet.irodoriv5trial.mac;
 				PRODUCT_NAME = IrodoriV5Trial;

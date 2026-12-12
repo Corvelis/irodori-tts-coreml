@@ -45,6 +45,13 @@ struct ModelStorageView: View {
 
     @ViewBuilder
     private func variantRow(_ variant: IrodoriV5ModelVariant) -> some View {
+        #if os(iOS)
+        if model.manualFormats.contains(variant) {
+            Text("ファイルでの場所：このiPhone内 → Irodori V5 → \(variant.localFolder)")
+                .font(.footnote).foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        #endif
         if model.downloading == variant {
             VStack(alignment: .leading, spacing: 8) {
                 if let progress = model.downloadProgress {
