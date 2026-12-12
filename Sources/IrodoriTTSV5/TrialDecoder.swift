@@ -134,12 +134,22 @@ struct TrialDecoder {
               dtype == .float16 else {
             throw IrodoriV5Error.model("DACVAE の入力サイズが一致しません。")
         }
-        let input = try trialArray([1, source.channels, 1, width], dtype)
-        let provider = try trialProvider(["stage_input": input])
+        var (model, width) = (model, width)
+        var input = try trialArray([1, source.channels, 1, width], dtype)
+        var provider = try trialProvider(["stage_input": input])
         var output = DecoderSignal(width: source.width * scale, channels: outputChannels)
         var start = 0
         while start < source.width {
             try Task.checkCancellation()
+            // Reuse a previously loaded 28-frame window for a short tail.
+            // The final window still ends at the true edge with full left context.
+            if width == 64, scale == 12, useWideDecoder, start > 0,
+               source.width - start + halo <= 28, let small = models.cachedShortDecoder {
+                width = 28
+                model = small
+                input = try trialArray([1, source.channels, 1, width], dtype)
+                provider = try trialProvider(["stage_input": input])
+            }
             let left = max(0, min(start - halo, source.width - width))
             // Only internal edges need context. Consume the final window once.
             let right = left + width

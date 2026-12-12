@@ -22,6 +22,7 @@ let package = Package(
                                  .linkedFramework("CoreML")]),
         .executableTarget(name: "IrodoriCLI", dependencies: ["IrodoriTTS"]),
         .testTarget(name: "IrodoriTTSTests", dependencies: ["IrodoriTTS"]),
+        .testTarget(name: "IrodoriTTSV5Tests", dependencies: ["IrodoriTTSV5"]),
     ],
     cxxLanguageStandard: .cxx17
 )

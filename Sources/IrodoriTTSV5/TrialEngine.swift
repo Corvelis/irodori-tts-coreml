@@ -16,6 +16,7 @@ private final class TrialSession {
     let textEmbeddings: TrialEmbeddings
     let dit: TrialDiT
     let lengthPredictor: TrialDuration
+    private var lastDuration: (text: UUID, speaker: UUID?, style: UUID?, frames: Int)?
     var styleEmbeddings: TrialEmbeddings?
     // Cache only the last short text condition (at most 1.94 MiB).
     // Token IDs include delivery tags. Seed, style and voice are applied later.
@@ -140,13 +141,20 @@ private final class TrialSession {
     }
 
     func duration(text: TrialCondition, speaker: TrialCondition?, style: TrialCondition?) throws -> Int {
+        // The seed affects the noise, never the duration predictor.
+        if let lastDuration, lastDuration.text == text.id,
+           lastDuration.speaker == speaker?.id, lastDuration.style == style?.id {
+            return lastDuration.frames
+        }
         let frames = Double(try lengthPredictor.predict(text: text, speaker: speaker, style: style))
         guard frames.isFinite, frames >= 0 else { throw IrodoriV5Error.model("音声の長さを予測できませんでした。") }
         let maxFrames = models.manifest.ditFunctions.map(\.frames).max() ?? 256
         guard frames.rounded(.toNearestOrEven) <= Double(maxFrames) else {
             throw IrodoriV5Error.durationLimit(maxFrames)
         }
-        return max(13, Int(frames.rounded(.toNearestOrEven)))
+        let count = max(13, Int(frames.rounded(.toNearestOrEven)))
+        lastDuration = (text.id, speaker?.id, style?.id, count)
+        return count
     }
 
 }
@@ -292,7 +300,8 @@ public actor IrodoriV5Engine {
             }
             let conditions = [text, speaker, style].compactMap { $0 }
             let latents = try measure(&ditMS) {
-                try autoreleasepool { try session.dit.generate(frames: frames, seed: seed, conditions: conditions) }
+                try autoreleasepool { try session.dit.generate(frames: frames, seed: seed, conditions: conditions,
+                                                          preparing: !retainAudio && segments == 0) }
             }
             try measure(&decoderMS) {
                 let decoded = try autoreleasepool { try session.decoder.render(latents) }

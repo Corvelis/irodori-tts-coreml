@@ -17,6 +17,7 @@ final class TrialModels {
     // These INT8 graphs share the original weights. Keep only one active
     // specialization per base graph, within the original two-model DiT LRU.
     private var compactPlans = [TrialModelManifest.Function]()
+    private var useBasePlan = false
     private var cached = [String: [Entry]]()
     private(set) var loadMS = 0.0
     private var usedANE = false
@@ -106,6 +107,10 @@ final class TrialModels {
         }
     }
 
+    var cachedShortDecoder: MLModel? {
+        cached["decoder1"]?.first { $0.name == "decoder-stage1" && $0.function == "f28" }?.model
+    }
+
     func resetLoadTimer() {
         loadMS = 0
         usedANE = false
@@ -136,24 +141,33 @@ final class TrialModels {
     }
 
     @available(iOS 18.0, *)
-    func selectDiT(frames: Int, context: Int) throws -> (TrialModelManifest.Function, MLModel) {
+    func selectDiT(frames: Int, context: Int, preparing: Bool) throws -> (TrialModelManifest.Function, MLModel) {
         guard let base = manifest.ditFunctions.first(where: { $0.frames >= frames && $0.context >= context }) else {
             throw IrodoriV5Error.input("文章を短くするか、参照音声を30秒以内にしてください。")
         }
-        // Only the short base graph has alternatives. Promote once to its
-        // full width when the cached plan no longer fits. Never oscillate
-        // between plans when utterance lengths change.
-        if base.name == "dit", !compactPlans.isEmpty {
+        // An explicit preload can reselect the short plan after a longer reply.
+        // During generation, only promote to wider frame counts or the full
+        // graph. Keep one specialization resident even for alternating inputs.
+        if base.name == "dit", !compactPlans.isEmpty, preparing || !useBasePlan {
             let active = compactPlans.first { plan in
                 cached["dit"]?.contains { $0.name == plan.name } == true
             }
-            if let choice = active ?? compactPlans.first(where: { $0.frames >= frames && $0.context >= context }),
-               choice.frames >= frames, choice.context >= context {
-                do { return (choice, try ditModel(choice)) }
-                catch { try Task.checkCancellation() }
+            let minimum = preparing ? frames : max(frames, active?.frames ?? 0)
+            let choice = compactPlans.first { $0.frames >= minimum && $0.context >= context }
+            if choice?.name != active?.name {
+                cached["dit"]?.removeAll { $0.name == active?.name || $0.name == base.name }
             }
-            if let active { cached["dit"]?.removeAll { $0.name == active.name } }
-            compactPlans.removeAll()
+            if let choice {
+                do {
+                    let model = try ditModel(choice)
+                    useBasePlan = false
+                    return (choice, model)
+                } catch {
+                    try Task.checkCancellation()
+                    compactPlans.removeAll { $0.name == choice.name }
+                }
+            }
+            useBasePlan = true
         }
         return (base, try ditModel(base))
     }
@@ -270,6 +284,8 @@ func trialOutput(_ output: MLFeatureProvider, name: String) throws -> MLMultiArr
 
 @available(iOS 18.0, *)
 struct TrialCondition {
+    // A small identity allows derived values to be cached without retaining tensors.
+    let id = UUID()
     let tokens: Int
     let state: [Float]
     let keys: [Float16]
@@ -308,6 +324,12 @@ struct TrialCondition {
             let base = buffer.baseAddress!
             for layer in 0..<12 {
                 for head in 0..<20 {
+                    if strides[2] == 64 && strides[3] == 1 {
+                        let source = start + layer * strides[0] + head * strides[1]
+                        let target = base + (layer * 20 + head) * tokens * 64
+                        memcpy(target, source, tokens * 64 * MemoryLayout<Float16>.stride)
+                        continue
+                    }
                     for token in 0..<tokens {
                         let source = start + layer * strides[0] + head * strides[1] + token * strides[2]
                         let target = base + ((layer * 20 + head) * tokens + token) * 64

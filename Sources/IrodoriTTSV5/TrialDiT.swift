@@ -40,9 +40,9 @@ final class TrialDiT {
         }
     }
 
-    func generate(frames: Int, seed: UInt32, conditions: [TrialCondition]) throws -> [Float] {
+    func generate(frames: Int, seed: UInt32, conditions: [TrialCondition], preparing: Bool) throws -> [Float] {
         let contextTokens = conditions.reduce(0) { $0 + $1.tokens }
-        let (function, model) = try models.selectDiT(frames: frames, context: contextTokens)
+        let (function, model) = try models.selectDiT(frames: frames, context: contextTokens, preparing: preparing)
         let noise = try trialArray([1, function.frames, 32])
         let outputBacking = try trialArray([1, function.frames, 32])
         let options = MLPredictionOptions()

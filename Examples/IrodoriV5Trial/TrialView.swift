@@ -116,7 +116,7 @@ struct TrialView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("高速デコード", isOn: Binding(get: { model.useWideDecoder },
                                                           set: model.chooseWideDecoder))
-                        Text("入力に合う小さな計算枠を選び、長めの音声はまとめて波形に戻します。短文では効果が小さく、長さを変えると初回の待ち時間やRAMが増えることがあります。")
+                        Text("音声の長さに合わせて処理をまとめます。短い応答に戻るときは短文で事前ロードすると、短文用の設定を再選択できます。初めて使う長さでは準備に数秒かかることがあります。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .disabled(model.busy)
