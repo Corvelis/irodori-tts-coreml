@@ -1,0 +1,23 @@
+{
+  "bundleVersion": "0.1.0",
+  "model": {
+    "id": "Aratako/Irodori-TTS-v5-Small-MF",
+    "revision": "add78d8687cf8b99808ca79adf2212e1c3ee2aa6"
+  },
+  "upstreamCode": {
+    "repository": "https://github.com/Aratako/Irodori-TTS",
+    "revision": "8761685dfca6fa5fd56a4f1db0316f8254a4ee6a"
+  },
+  "codec": {
+    "id": "Aratako/Semantic-DACVAE-Japanese-32dim",
+    "revision": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
+    "conversion": "Reuses the v4.1 DACVAE encoder and tiled decoder conversion with v5 trial input widths.",
+    "v41Provenance": "https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/Distribution/provenance.json"
+  },
+  "compiler": "Xcode 27.2 (27B52)",
+  "runtimeManifestVersion": 2,
+  "samplingSteps": 4,
+  "sampleRate": 48000,
+  "textTokensPerSegment": [32, 64],
+  "int8WeightOnly": ["DiT", "text conditioner", "style conditioner", "speaker conditioner"]
+}

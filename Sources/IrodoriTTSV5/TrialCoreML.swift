@@ -1,0 +1,314 @@
+#if arch(arm64)
+import CoreML
+import CryptoKit
+import Darwin
+import Foundation
+
+final class TrialModels {
+    private struct Entry {
+        let name: String
+        let function: String?
+        let model: MLModel
+    }
+
+    let root: URL
+    let manifest: TrialModelManifest
+    private let componentOverrides: URL?
+    private var cached = [String: [Entry]]()
+    private(set) var loadMS = 0.0
+    private var usedANE = false
+    private var usedGPU = false
+    var ditComputeUnits: String? {
+        if usedANE && usedGPU { return "CPU + ANE / CPU + GPU" }
+        if usedANE { return "CPU + ANE" }
+        return usedGPU ? "CPU + GPU" : nil
+    }
+
+    init(root: URL, componentOverrides: URL? = nil) throws {
+        self.root = root
+        self.componentOverrides = componentOverrides
+        let files = FileManager.default
+        let definition = (componentOverrides?.appendingPathComponent("manifest.json"))
+            .flatMap { files.fileExists(atPath: $0.path) ? $0 : nil }
+        manifest = try TrialModelManifest.load(from: root, definition: definition)
+        let original = root.appendingPathComponent("dit.mlmodelc/weights/weight.bin")
+        var checkedOriginal = false
+        for shape in manifest.ditFunctions where shape.name != "dit" {
+            let directory = root.appendingPathComponent("\(shape.name).mlmodelc/weights")
+            let destination = directory.appendingPathComponent("weight.bin")
+            let exists = files.fileExists(atPath: destination.path)
+            if manifest.isINT8, let digest = manifest.sharedDiTSHA256 {
+                // An ordinary file copy (e.g. from Files) can expand the hard links.
+                // Validate distinct files before coalescing them. A previously linked
+                // installation only needs stat calls on subsequent session starts.
+                var source = stat(), target = stat()
+                if exists, lstat(original.path, &source) == 0, lstat(destination.path, &target) == 0,
+                   source.st_dev == target.st_dev, source.st_ino == target.st_ino { continue }
+                if !checkedOriginal {
+                    try Self.verifyWeights(original, digest: digest)
+                    checkedOriginal = true
+                }
+                if exists {
+                    try Self.verifyWeights(destination, digest: digest)
+                    try Self.replaceWithLink(destination, to: original)
+                    continue
+                }
+            }
+            if !exists {
+                try files.createDirectory(at: directory, withIntermediateDirectories: true)
+                do { try files.linkItem(at: original, to: destination) }
+                catch { if !files.fileExists(atPath: destination.path) { throw error } }
+            }
+        }
+        Self.shareIdenticalDecoderWeights(in: root)
+    }
+
+    private static func verifyWeights(_ url: URL, digest: String) throws {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let data = try file.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+        guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == digest else {
+            throw IrodoriV5Error.model("INT8の重みが一致しません。Models-INT8 フォルダを確認してください。")
+        }
+    }
+
+    private static func replaceWithLink(_ copy: URL, to original: URL) throws {
+        let files = FileManager.default
+        let link = copy.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).weights")
+        defer { try? files.removeItem(at: link) }
+        try files.linkItem(at: original, to: link)
+        guard rename(link.path, copy.path) == 0 else {
+            throw IrodoriV5Error.model("モデルの重みを共有できませんでした。")
+        }
+    }
+
+    func resetLoadTimer() {
+        loadMS = 0
+        usedANE = false
+        usedGPU = false
+    }
+
+    static func shareIdenticalDecoderWeights(in root: URL) {
+        let groups = [
+            ["decoder_stage_2_2d_fixed_w128", "decoder_stage_2_2d_fixed_w256",
+             "decoder_stage_2_2d_fixed_w336", "decoder_stage_2_2d_fixed_w768"],
+            ["decoder_stage_3_2d_fixed_w1536", "decoder_stage_3_2d_fixed_w3360"],
+        ]
+        for group in groups {
+            let weights = group.map { root.appendingPathComponent("\($0).mlmodelc/weights/weight.bin") }
+            guard let original = weights.first else { continue }
+            var source = stat()
+            guard lstat(original.path, &source) == 0, source.st_mode & S_IFMT == S_IFREG else { continue }
+            for copy in weights.dropFirst() {
+                var target = stat()
+                guard lstat(copy.path, &target) == 0, target.st_mode & S_IFMT == S_IFREG,
+                      source.st_ino != target.st_ino, source.st_size == target.st_size,
+                      let originalData = try? Data(contentsOf: original, options: .alwaysMapped),
+                      let copyData = try? Data(contentsOf: copy, options: .alwaysMapped),
+                      originalData == copyData else { continue }
+                try? replaceWithLink(copy, to: original)
+            }
+        }
+    }
+
+    @available(iOS 18.0, *)
+    func ditModel(_ function: TrialModelManifest.Function) throws -> MLModel {
+        let name = function.name
+        // INT8 uses the smaller ANE plans for all three shapes. Keep the wide
+        // FP16 plans on GPU to limit the on-device compilation cache.
+        let loaded: MLModel
+        if function.context == 96 || manifest.isINT8 {
+            do {
+                loaded = try model(name, units: .cpuAndNeuralEngine, slot: "dit")
+            } catch {
+                #if TRIAL_SELF_TEST
+                print("Irodori ANE load failed: \(error.localizedDescription)")
+                #endif
+                loaded = try model(name, units: .cpuAndGPU, slot: "dit")
+            }
+        } else {
+            loaded = try model(name, units: .cpuAndGPU, slot: "dit")
+        }
+        if loaded.configuration.computeUnits == .cpuAndNeuralEngine { usedANE = true }
+        else { usedGPU = true }
+        return loaded
+    }
+
+    func model(_ name: String, units: MLComputeUnits, function: String? = nil, slot: String? = nil) throws -> MLModel {
+        var entries = slot.flatMap { cached[$0] } ?? []
+        if let slot, let index = entries.firstIndex(where: { $0.name == name && $0.function == function }) {
+            let hit = entries.remove(at: index)
+            entries.append(hit)
+            cached[slot] = entries
+            return hit.model
+        }
+        if let slot {
+            // Keep the common short and normal shapes ready without retaining every specialization.
+            let limit = (slot == "decoder1" || slot == "decoder2") ? 3 : 2
+            if entries.count >= limit { entries.removeFirst() }
+            cached[slot] = entries
+        }
+        let start = monotonicMS()
+        defer { loadMS += monotonicMS() - start }
+        let config = MLModelConfiguration()
+        config.computeUnits = units
+        if let function {
+            guard #available(iOS 18.0, macOS 15.0, *) else { throw IrodoriV5Error.model("Irodori v5にはiOS 18以降が必要です。") }
+            config.functionName = function
+        }
+        let filename = name + ".mlmodelc"
+        let candidate = componentOverrides?.appendingPathComponent(filename)
+        let url = candidate.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            ?? root.appendingPathComponent(filename)
+        let model: MLModel
+        #if TRIAL_SELF_TEST
+        print("Irodori Core ML load \(name) \(function ?? "main") \(units.rawValue)")
+        #endif
+        do {
+            model = try MLModel(contentsOf: url, configuration: config)
+        } catch {
+            let label = function.map { "\(name)/\($0)" } ?? name
+            throw IrodoriV5Error.model("\(label) のロードに失敗しました。\(error.localizedDescription)")
+        }
+        if let slot {
+            entries.append(Entry(name: name, function: function, model: model))
+            cached[slot] = entries
+        }
+        #if TRIAL_SELF_TEST
+        print("Irodori Core ML ready \(name) \(function ?? "main")")
+        #endif
+        return model
+    }
+}
+
+@available(iOS 18.0, *)
+func trialArray(_ shape: [Int], _ type: MLMultiArrayDataType = .float16) throws -> MLMultiArray {
+    try MLMultiArray(shape: shape.map { NSNumber(value: $0) }, dataType: type)
+}
+
+@available(iOS 18.0, *)
+func halfArray(_ shape: [Int], values: [Float16]) throws -> MLMultiArray {
+    let array = try trialArray(shape)
+    guard array.count == values.count else { throw IrodoriV5Error.model("モデル入力のサイズが一致しません。") }
+    if !values.isEmpty {
+        values.withUnsafeBytes { source in
+            _ = memcpy(array.dataPointer, source.baseAddress!, source.count)
+        }
+    }
+    return array
+}
+
+@available(iOS 18.0, *)
+func floatArray(_ shape: [Int], values: [Float]) throws -> MLMultiArray {
+    let array = try trialArray(shape, .float32)
+    guard array.count == values.count else { throw IrodoriV5Error.model("モデル入力のサイズが一致しません。") }
+    if !values.isEmpty {
+        values.withUnsafeBytes { source in
+            _ = memcpy(array.dataPointer, source.baseAddress!, source.count)
+        }
+    }
+    return array
+}
+
+func trialProvider(_ arrays: [String: MLMultiArray]) throws -> MLDictionaryFeatureProvider {
+    try MLDictionaryFeatureProvider(dictionary: arrays.mapValues { MLFeatureValue(multiArray: $0) })
+}
+
+func trialOutput(_ output: MLFeatureProvider, name: String) throws -> MLMultiArray {
+    guard let array = output.featureValue(for: name)?.multiArrayValue else {
+        throw IrodoriV5Error.model("モデルの出力 \(name) を読み取れません。")
+    }
+    return array
+}
+
+@available(iOS 18.0, *)
+struct TrialCondition {
+    let tokens: Int
+    let state: [Float]
+    let keys: [Float16]
+    let values: [Float16]
+
+    init(prediction: MLFeatureProvider, tokens: Int) throws {
+        self.tokens = tokens
+        let encoded = try trialOutput(prediction, name: "state_workaround")
+        let shape = encoded.shape.map(\.intValue)
+        let strides = encoded.strides.map(\.intValue)
+        guard encoded.dataType == .float16, shape.count == 2 || shape.count == 3, shape[0] == 1,
+              let columns = shape.last, columns > 0, shape.count == 2 || shape[1] >= tokens else {
+            throw IrodoriV5Error.model("音声条件の特徴を読み取れませんでした。")
+        }
+        let rows = shape.count == 2 ? 1 : tokens
+        let source = encoded.dataPointer.assumingMemoryBound(to: Float16.self)
+        let rowStride = strides[strides.count - 2]
+        let columnStride = strides[strides.count - 1]
+        state = (0..<(rows * columns)).map { index in
+            Float(source[index / columns * rowStride + index % columns * columnStride])
+        }
+        keys = try Self.pack(trialOutput(prediction, name: "keys"), tokens: tokens)
+        values = try Self.pack(trialOutput(prediction, name: "values"), tokens: tokens)
+    }
+
+    private static func pack(_ array: MLMultiArray, tokens: Int) throws -> [Float16] {
+        let dimensions = array.shape.map(\.intValue)
+        guard array.dataType == .float16, dimensions.count == 4,
+              dimensions[0] == 12, dimensions[1] == 20, dimensions[2] >= tokens, dimensions[3] == 64 else {
+            throw IrodoriV5Error.model("音声条件のモデル出力が一致しません。")
+        }
+        let strides = array.strides.map(\.intValue)
+        let start = array.dataPointer.assumingMemoryBound(to: Float16.self)
+        var packed = [Float16](repeating: 0, count: 12 * 20 * tokens * 64)
+        packed.withUnsafeMutableBufferPointer { buffer in
+            let base = buffer.baseAddress!
+            for layer in 0..<12 {
+                for head in 0..<20 {
+                    for token in 0..<tokens {
+                        let source = start + layer * strides[0] + head * strides[1] + token * strides[2]
+                        let target = base + ((layer * 20 + head) * tokens + token) * 64
+                        if strides[3] == 1 {
+                            memcpy(target, source, 64 * MemoryLayout<Float16>.stride)
+                        } else {
+                            for column in 0..<64 { target[column] = source[column * strides[3]] }
+                        }
+                    }
+                }
+            }
+        }
+        return packed
+    }
+}
+
+@available(iOS 18.0, *)
+struct TrialEmbeddings {
+    static let slots = 32
+    private let table: Data
+    private let rowWidth = 768
+
+    init(url: URL) throws {
+        table = try Data(contentsOf: url, options: .alwaysMapped)
+        guard !table.isEmpty, table.count.isMultiple(of: rowWidth * 2) else {
+            throw IrodoriV5Error.model("埋め込みテーブルを読み取れません。")
+        }
+    }
+
+    func encode(_ ids: [Int], with model: MLModel, slots: Int = Self.slots) throws -> TrialCondition {
+        let rowBytes = rowWidth * MemoryLayout<Float16>.stride
+        guard ids.count > 1, ids.count <= slots,
+              ids.allSatisfy({ (0..<(table.count / rowBytes)).contains($0) }) else {
+            throw IrodoriV5Error.input("入力を\(slots)トークン以内に短くしてください。")
+        }
+        let embeddings = try trialArray([1, slots, rowWidth])
+        memset(embeddings.dataPointer, 0, embeddings.count * 2)
+        table.withUnsafeBytes { source in
+            for (row, token) in ids.enumerated() {
+                memcpy(embeddings.dataPointer + row * rowBytes, source.baseAddress! + token * rowBytes, rowBytes)
+            }
+        }
+        var mask = [Float16](repeating: 0, count: slots)
+        for index in ids.indices { mask[index] = 1 }
+        let maskArray = try halfArray([1, slots], values: mask)
+        let result = try model.prediction(from: trialProvider(["embeddings": embeddings, "mask": maskArray]))
+        return try TrialCondition(prediction: result, tokens: ids.count)
+    }
+}
+#endif

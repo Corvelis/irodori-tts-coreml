@@ -1,5 +1,7 @@
 # Irodori TTS Core ML
 
+**v5 Small MF Preview** は iPhone・Macサンプルと Swift Package 製品 ``IrodoriTTSV5`` で使えます。モデル取得、削除、タグ付き合成の手順は [v5 Preview](docs/V5.md) を参照してください。
+
 Irodori TTS v4.1 Small MFをiPhoneとApple Silicon Macで動かすSwift SDKです。日本語の音声合成、参照音声による声の指定、テキストによる話し方の指示に対応します。生成音声にはAudioSealの透かしを標準で付与します。
 
 [English](docs/README.en.md) · [v0.2.0 Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.2.0) · [Core MLモデル](https://huggingface.co/AILogDev/Irodori-TTS-v4.1-Small-MF-CoreML)

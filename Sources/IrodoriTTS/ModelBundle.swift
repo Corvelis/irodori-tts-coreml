@@ -1,5 +1,5 @@
 import Foundation
-import CryptoKit
+import IrodoriModelFiles
 
 public struct ModelManifest: Codable, Sendable {
     public struct FileEntry: Codable, Sendable {
@@ -40,50 +40,12 @@ public enum ModelBundle {
         return paths
     }
 
-    private static func components(of path: String) throws -> [Substring] {
-        let pieces = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.contains("\\"), !path.contains(":"),
-              pieces.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
-            throw IrodoriError.invalid("Unsafe model path: \(path)")
-        }
-        return pieces
-    }
-
     public static func safeURL(_ path: String, under root: URL) throws -> URL {
-        let pieces = try components(of: path)
-        // Resolve the existing root once. Foundation can resolve /private/tmp
-        // to /tmp for an existing directory but leave a missing child unresolved.
-        // Appending validated components to the same root avoids that mismatch.
-        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
-        let target = resolvedRoot.appendingPathComponent(path)
-        var current = resolvedRoot
-        for piece in pieces {
-            current.appendPathComponent(String(piece))
-            let attributes = try? FileManager.default.attributesOfItem(atPath: current.path)
-            if attributes?[.type] as? FileAttributeType == .typeSymbolicLink {
-                throw IrodoriError.invalid("Model files must not be symbolic links: \(path)")
-            }
-        }
-        let prefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
-        guard target.path.hasPrefix(prefix) else {
-            throw IrodoriError.invalid("Model path leaves its directory: \(path)")
-        }
-        return target
+        do { return try ModelFiles.safeURL(path, under: root) }
+        catch let error as ModelFilePathError { throw IrodoriError.invalid(error.message) }
     }
 
-    public static func checksum(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hash = SHA256()
-        // FileHandle can create autoreleased Foundation buffers. Drain each
-        // chunk so verifying multi-gigabyte bundles does not retain them all.
-        while try autoreleasepool(invoking: {
-            guard let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty else { return false }
-            hash.update(data: data)
-            return true
-        }) {}
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
+    public static func checksum(_ url: URL) throws -> String { try ModelFiles.checksum(url) }
 
     public static func manifest(from data: Data) throws -> ModelManifest {
         let value = try JSONDecoder().decode(ModelManifest.self, from: data)
@@ -101,7 +63,8 @@ public enum ModelBundle {
             throw IrodoriError.invalid("Invalid or incomplete model manifest")
         }
         // Manifest paths are data; filesystem checks belong to the actual bundle root.
-        for file in value.files { _ = try components(of: file.path) }
+        do { for file in value.files { _ = try ModelFiles.components(of: file.path) } }
+        catch let error as ModelFilePathError { throw IrodoriError.invalid(error.message) }
         return value
     }
 

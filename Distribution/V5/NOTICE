@@ -1,0 +1,21 @@
+Irodori TTS v5 Small MF Core ML community conversion
+
+Irodori-TTS: Copyright (c) 2026 Aratako. MIT License (LICENSES/MIT.txt).
+ModernBERT Japanese: Copyright (c) 2025 SB Intuitions.
+MIT License (LICENSES/ModernBERT-MIT.txt).
+Meta DACVAE: Copyright (c) Meta Platforms, Inc. and affiliates.
+Apache License, Version 2.0 (LICENSES/Apache-2.0.txt).
+Descript Audio Codec: Copyright (c) 2023-present, Descript.
+MIT License (LICENSES/Descript-MIT.txt).
+
+The Japanese Semantic-DACVAE adaptation and v5 checkpoint are distributed
+with their upstream terms. The reused v4.1 codec conversion was based on
+ONNX artifacts from raratu/Onsei-iOS-Models. See provenance.json and the
+v4.1 component notices for source revisions and transformations.
+Meta confirmed the DACVAE weight license in
+https://huggingface.co/facebook/dacvae-watermarked/discussions/1 .
+
+This bundle converts the original weights into Core ML components for Apple
+Silicon and iOS. It separates conditioning, duration, diffusion and audio
+decoding, and shares identical compiled weights between input shapes.
+The INT8 bundle uses weight-only compression for DiT and three conditioners.

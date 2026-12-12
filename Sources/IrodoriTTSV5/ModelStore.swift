@@ -1,0 +1,227 @@
+import CryptoKit
+import Darwin
+import Foundation
+import IrodoriModelFiles
+
+public struct IrodoriV5InstalledModel: Sendable {
+    public let directory: URL
+    public let variant: IrodoriV5ModelVariant
+    public let bundleVersion: String
+    public let downloadBytes: UInt64
+}
+
+/// Manages only the model copies downloaded into this store's directory.
+public actor IrodoriV5ModelStore {
+    private struct Receipt: Codable {
+        let variant: IrodoriV5ModelVariant
+        let bundleVersion: String
+        let downloadBytes: UInt64
+    }
+
+    public nonisolated let directory: URL
+    private var installing = false
+    private let files = FileManager.default
+    private let session: URLSession
+
+    public init(directory: URL) {
+        self.directory = directory.standardizedFileURL
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForResource = 8 * 60 * 60
+        configuration.timeoutIntervalForRequest = 60
+        session = URLSession(configuration: configuration)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    public nonisolated func location(for variant: IrodoriV5ModelVariant) -> URL {
+        directory.appendingPathComponent(variant.localFolder, isDirectory: true)
+    }
+
+    private nonisolated func staging(for variant: IrodoriV5ModelVariant) -> URL {
+        directory.appendingPathComponent(".\(variant.rawValue)-download", isDirectory: true)
+    }
+
+    public nonisolated func partialBytes(for variant: IrodoriV5ModelVariant) -> UInt64 {
+        IrodoriV5ModelBundle.installedBytes(at: staging(for: variant))
+    }
+
+    /// A downloaded copy may coexist with a manually placed model elsewhere.
+    public nonisolated func installed(_ variant: IrodoriV5ModelVariant) -> IrodoriV5InstalledModel? {
+        guard let folder = try? ModelFiles.safeURL(variant.localFolder, under: directory),
+              let receipt = try? Self.receipt(in: folder), receipt.variant == variant,
+              (try? IrodoriV5ModelBundle.variant(at: folder)) == variant else { return nil }
+        return IrodoriV5InstalledModel(directory: URL(fileURLWithPath: folder.path, isDirectory: true), variant: variant,
+                                      bundleVersion: receipt.bundleVersion, downloadBytes: receipt.downloadBytes)
+    }
+
+    /// Downloads and verifies each file. A retry reuses completed files from the same release.
+    @discardableResult
+    public func install(_ variant: IrodoriV5ModelVariant, from source: IrodoriV5ModelSource = .preview,
+                        progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void = { _ in }) async throws -> IrodoriV5InstalledModel {
+        guard !installing else { throw IrodoriV5DownloadError.busy }
+        let lock = try lockStore()
+        defer { close(lock) }
+        installing = true
+        defer { installing = false }
+        if let existing = installed(variant) { return existing }
+        let destination = try ModelFiles.safeURL(variant.localFolder, under: directory)
+        guard !files.fileExists(atPath: destination.path) else { throw IrodoriV5DownloadError.occupied }
+
+        let remote = source.resolveRoot.appendingPathComponent(variant.rawValue, isDirectory: true)
+        let indexURL = remote.appendingPathComponent("distribution.json")
+        let (index, response) = try await session.data(from: indexURL)
+        try Self.requireOK(response)
+        let manifest = try V5DistributionManifest.read(index, variant: variant)
+        let total = try V5DistributionManifest.size(of: manifest.files)
+        let folder = try ModelFiles.safeURL(staging(for: variant).lastPathComponent, under: directory)
+        let marker = folder.appendingPathComponent(".manifest-id")
+        let manifestID = Data(SHA256.hash(data: index))
+        if files.fileExists(atPath: folder.path) {
+            let previous = try ModelFiles.safeURL(marker.lastPathComponent, under: folder)
+            guard files.fileExists(atPath: previous.path) else { throw IrodoriV5DownloadError.occupied }
+            if try Data(contentsOf: previous) != manifestID { try files.removeItem(at: folder) }
+        }
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try manifestID.write(to: marker, options: .atomic)
+        #if os(iOS)
+        var backupExcluded = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try backupExcluded.setResourceValues(values)
+        #endif
+
+        var pending = [V5DistributionManifest.File]()
+        var complete: UInt64 = 0
+        for entry in manifest.files {
+            try Task.checkCancellation()
+            let path = try ModelFiles.safeURL(entry.path, under: folder)
+            if files.fileExists(atPath: path.path) {
+                if try verified(path, entry: entry) {
+                    complete += entry.bytes
+                    continue
+                }
+                try Task.checkCancellation()
+                try files.removeItem(at: path)
+            }
+            pending.append(entry)
+        }
+        if let volumeBytes = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity {
+            let available = UInt64(max(0, volumeBytes))
+            if total - complete > available {
+                throw IrodoriV5DownloadError.insufficientSpace(required: total - complete, available: available)
+            }
+        }
+        for entry in pending {
+            try Task.checkCancellation()
+            let path = try ModelFiles.safeURL(entry.path, under: folder)
+            try files.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try await download(entry, from: remote, to: path, completed: complete, total: total, progress: progress)
+            complete += entry.bytes
+        }
+        try Task.checkCancellation()
+        for link in manifest.links {
+            let source = try ModelFiles.safeURL(link.source, under: folder)
+            let path = try ModelFiles.safeURL(link.path, under: folder)
+            if files.fileExists(atPath: path.path) { try files.removeItem(at: path) }
+            try files.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.linkItem(at: source, to: path)
+        }
+        guard try IrodoriV5ModelBundle.variant(at: folder) == variant else {
+            throw IrodoriV5DownloadError.invalidManifest
+        }
+        let receipt = Receipt(variant: variant, bundleVersion: manifest.bundleVersion, downloadBytes: total)
+        try JSONEncoder().encode(receipt).write(to: folder.appendingPathComponent(".irodori-install.json"), options: .atomic)
+        // Moving within the store publishes the complete bundle in one step.
+        try files.moveItem(at: folder, to: destination)
+        try? files.removeItem(at: destination.appendingPathComponent(".manifest-id"))
+        return IrodoriV5InstalledModel(directory: URL(fileURLWithPath: destination.path, isDirectory: true),
+                                      variant: variant, bundleVersion: manifest.bundleVersion,
+                                      downloadBytes: total)
+    }
+
+    /// Call unload() on any engine using this installation before removing it.
+    public func remove(_ variant: IrodoriV5ModelVariant) throws {
+        guard !installing else { throw IrodoriV5DownloadError.busy }
+        let lock = try lockStore()
+        defer { close(lock) }
+        let folder = try ModelFiles.safeURL(variant.localFolder, under: directory)
+        guard files.fileExists(atPath: folder.path) else { return }
+        guard let receipt = try? Self.receipt(in: folder), receipt.variant == variant else {
+            throw IrodoriV5DownloadError.occupied
+        }
+        try files.removeItem(at: folder)
+    }
+
+    public func discardPartial(_ variant: IrodoriV5ModelVariant) throws {
+        guard !installing else { throw IrodoriV5DownloadError.busy }
+        let lock = try lockStore()
+        defer { close(lock) }
+        let folder = try ModelFiles.safeURL(staging(for: variant).lastPathComponent, under: directory)
+        guard files.fileExists(atPath: folder.path) else { return }
+        let marker = try ModelFiles.safeURL(".manifest-id", under: folder)
+        guard files.fileExists(atPath: marker.path) else { throw IrodoriV5DownloadError.occupied }
+        try files.removeItem(at: folder)
+    }
+
+    private func lockStore() throws -> Int32 {
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = try ModelFiles.safeURL(".store-lock", under: directory)
+        let handle = open(path.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard handle >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard flock(handle, LOCK_EX | LOCK_NB) == 0 else {
+            let code = errno
+            close(handle)
+            if code == EWOULDBLOCK { throw IrodoriV5DownloadError.busy }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        return handle
+    }
+
+    private static func receipt(in folder: URL) throws -> Receipt {
+        let url = try ModelFiles.safeURL(".irodori-install.json", under: folder)
+        return try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: url))
+    }
+
+    private static func requireOK(_ response: URLResponse) throws {
+        guard let code = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
+        if [401, 403, 404].contains(code) { throw IrodoriV5DownloadError.unavailable }
+        guard code == 200 else { throw IrodoriV5DownloadError.httpStatus(code) }
+    }
+
+    private func verified(_ file: URL, entry: V5DistributionManifest.File) throws -> Bool {
+        let attributes = try files.attributesOfItem(atPath: file.path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.size] as? NSNumber)?.uint64Value == entry.bytes else { return false }
+        return try ModelFiles.checksum(file, checkingCancellation: true) == entry.sha256
+    }
+
+    private func download(_ entry: V5DistributionManifest.File, from base: URL, to path: URL,
+                          completed: UInt64, total: UInt64,
+                          progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void) async throws {
+        let delegate = FileDownloadProgress { received in
+            progress(.init(receivedBytes: completed + min(received, entry.bytes), totalBytes: total, file: entry.path))
+        }
+        progress(.init(receivedBytes: completed, totalBytes: total, file: entry.path))
+        let (temporary, response) = try await session.download(from: base.appendingPathComponent(entry.path), delegate: delegate)
+        defer { try? files.removeItem(at: temporary) }
+        try Self.requireOK(response)
+        try Task.checkCancellation()
+        guard try verified(temporary, entry: entry) else { throw IrodoriV5DownloadError.corruptFile(entry.path) }
+        try files.moveItem(at: temporary, to: path)
+        progress(.init(receivedBytes: completed + entry.bytes, totalBytes: total, file: entry.path))
+    }
+}
+
+private final class FileDownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let update: @Sendable (UInt64) -> Void
+
+    init(update: @escaping @Sendable (UInt64) -> Void) { self.update = update }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        update(UInt64(max(0, totalBytesWritten)))
+    }
+}
