@@ -91,7 +91,15 @@ final class TrialModels {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         var hash = SHA256()
-        while let data = try file.read(upToCount: 1_048_576), !data.isEmpty { hash.update(data: data) }
+        while true {
+            try Task.checkCancellation()
+            let more = try autoreleasepool {
+                guard let data = try file.read(upToCount: 1_048_576), !data.isEmpty else { return false }
+                hash.update(data: data)
+                return true
+            }
+            if !more { break }
+        }
         guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == digest else {
             throw IrodoriV5Error.model("INT8の重みが一致しません。Models-INT8 フォルダを確認してください。")
         }
@@ -182,6 +190,7 @@ final class TrialModels {
             do {
                 loaded = try model(name, units: .cpuAndNeuralEngine, slot: "dit")
             } catch {
+                try Task.checkCancellation()
                 #if TRIAL_SELF_TEST
                 print("Irodori ANE load failed: \(error.localizedDescription)")
                 #endif
@@ -196,6 +205,7 @@ final class TrialModels {
     }
 
     func model(_ name: String, units: MLComputeUnits, function: String? = nil, slot: String? = nil) throws -> MLModel {
+        try Task.checkCancellation()
         var entries = slot.flatMap { cached[$0] } ?? []
         if let slot, let index = entries.firstIndex(where: { $0.name == name && $0.function == function }) {
             let hit = entries.remove(at: index)
@@ -238,6 +248,7 @@ final class TrialModels {
         #if TRIAL_SELF_TEST
         print("Irodori Core ML ready \(name) \(function ?? "main")")
         #endif
+        try Task.checkCancellation()
         return model
     }
 }

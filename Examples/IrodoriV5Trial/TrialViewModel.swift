@@ -83,7 +83,13 @@ final class TrialViewModel: ObservableObject {
     @Published private(set) var installations = [Installation]()
     @Published private(set) var activeModel: Installation?
     @Published private(set) var warmed = false
-    @Published private(set) var useWideDecoder = UserDefaults.standard.bool(forKey: "trialWideDecoder")
+    @Published private(set) var preloadStarted: Date?
+    private var preloadTask: Task<Void, Never>?
+    private var preloadID: UUID?
+    private var stageStarted = ContinuousClock.now
+    #if os(iOS)
+    private var previousIdleSetting = false
+    #endif
     @Published private(set) var activity: String?
     @Published private(set) var status: String?
     @Published private(set) var currentBytes = IrodoriV5Memory.current()
@@ -124,14 +130,6 @@ final class TrialViewModel: ObservableObject {
 
     var busy: Bool { activity != nil }
 
-    func chooseWideDecoder(_ enabled: Bool) {
-        guard !busy, activeModel?.format == .int8, enabled != useWideDecoder else { return }
-        useWideDecoder = enabled
-        UserDefaults.standard.set(enabled, forKey: "trialWideDecoder")
-        resetEngine()
-        status = "設定を変更しました。事前ロードで合成の準備ができます。"
-    }
-
     func clearHistory() { history = SynthesisHistory() }
 
     private func resetEngine() {
@@ -139,8 +137,7 @@ final class TrialViewModel: ObservableObject {
         metrics = nil
         warmed = false
         // Release the previous session and its cached plans, keeping saved audio available.
-        engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library,
-                                 useWideDecoder: useWideDecoder && activeModel?.format == .int8)
+        engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library)
     }
 
     func chooseModel(_ format: IrodoriV5ModelVariant) {
@@ -250,19 +247,92 @@ final class TrialViewModel: ObservableObject {
     }
 
     func refreshDisplay() {
+        if preloadID != nil, stageStarted.duration(to: .now) >= .seconds(60) {
+            stopPreload(timedOut: true)
+        }
         currentBytes = IrodoriV5Memory.current()
         if player?.isPlaying == false { playing = nil }
     }
 
     func preload() {
-        run("事前ロード中…") {
-            let request = try self.makeRequest(text: self.text.isEmpty ? Self.defaultText : self.text, style: self.style,
-                                               seed: self.seed, reference: self.selectedReference)
-            self.metrics = try await self.engine.preload(request)
-            self.measuringPreload = true
-            self.warmed = true
-            self.status = "現在の設定でウォームアップしました。"
+        guard ready, !busy else { return }
+        let request: IrodoriV5Request
+        do {
+            request = try makeRequest(text: text.isEmpty ? Self.defaultText : text, style: style,
+                                      seed: seed, reference: selectedReference)
+        } catch {
+            alert = AlertMessage(text: error.localizedDescription)
+            return
         }
+        stopPlayback()
+        status = nil
+        warmed = false
+        let id = UUID()
+        preloadID = id
+        preloadStarted = Date()
+        #if os(iOS)
+        previousIdleSetting = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        #endif
+        showPreloadStage(.preparing, id: id)
+        let update: @Sendable (IrodoriV5PreloadStage) -> Void = { [weak self] stage in
+            Task { @MainActor in self?.showPreloadStage(stage, id: id) }
+        }
+        preloadTask = Task(priority: .userInitiated) { [weak self, engine] in
+            let result: Result<IrodoriV5Metrics, Error>
+            do { result = .success(try await engine.preloadFirstSegment(request, progress: update)) }
+            catch { result = .failure(error) }
+            guard let self, self.preloadID == id else { return }
+            self.finishPreload()
+            switch result {
+            case .success(let value):
+                self.metrics = value
+                self.measuringPreload = true
+                self.warmed = true
+                self.status = String(format: "事前ロード完了（%.1f秒）。別の文章もそのまま合成できます。", value.elapsedMS / 1000)
+            case .failure(let error):
+                self.alert = AlertMessage(text: error.localizedDescription)
+            }
+            self.refreshModels()
+        }
+    }
+
+    private func showPreloadStage(_ stage: IrodoriV5PreloadStage, id: UUID) {
+        guard id == preloadID else { return }
+        stageStarted = .now
+        switch stage {
+        case .preparing: activity = "モデルを確認中"
+        case .reference: activity = "参照音声を解析中"
+        case .style: activity = "話し方を解析中"
+        case .text: activity = "本文を解析中"
+        case .generation: activity = "音声生成モデルを準備中"
+        case .decoder(let index): activity = "波形復元を準備中（\(index + 1)/4）"
+        }
+    }
+
+    private func finishPreload() {
+        preloadID = nil
+        preloadTask = nil
+        preloadStarted = nil
+        activity = nil
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = previousIdleSetting
+        #endif
+    }
+
+    func stopPreload(timedOut: Bool = false) {
+        guard preloadID != nil else { return }
+        let stage = activity ?? "事前ロード"
+        preloadTask?.cancel()
+        finishPreload()
+        // Keep the session on normal cancellation so an in-flight Core ML load
+        // can be reused. Only abandon the actor when a stage stops responding.
+        if timedOut {
+            engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library)
+        }
+        status = timedOut
+            ? "「\(stage)」で60秒間進まなかったため事前ロードを中止しました。空き容量を確認して再試行してください。"
+            : "事前ロードを中止しました。"
     }
 
     func synthesize() {

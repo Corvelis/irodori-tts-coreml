@@ -111,17 +111,6 @@ struct TrialView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .disabled(model.busy)
-                #if os(iOS) && !targetEnvironment(macCatalyst)
-                if model.activeModel?.format == .int8 {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("高速デコード", isOn: Binding(get: { model.useWideDecoder },
-                                                          set: model.chooseWideDecoder))
-                        Text("音声の長さに合わせて処理をまとめます。短い応答に戻るときは短文で事前ロードすると、短文用の設定を再選択できます。初めて使う長さでは準備に数秒かかることがあります。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .disabled(model.busy)
-                }
-                #endif
                 HStack(spacing: 10) {
                     Button(action: model.preload) {
                         Label("事前ロード", systemImage: "bolt.circle")
@@ -215,7 +204,19 @@ struct TrialView: View {
     }
 
     @ViewBuilder private var statusLine: some View {
-        if let activity = model.activity {
+        if let started = model.preloadStarted, let activity = model.activity {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(activity)
+                    Text(started, style: .timer).monospacedDigit().fixedSize()
+                    Spacer(minLength: 0)
+                    Button("中止") { model.stopPreload() }.buttonStyle(.bordered)
+                }
+                Text("最初の区間を使って準備します。初回は数十秒かかることがあります。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.font(.subheadline)
+        } else if let activity = model.activity {
             HStack(spacing: 10) { ProgressView(); Text(activity) }.font(.subheadline)
                 .accessibilityElement(children: .combine)
         } else if let status = model.status {

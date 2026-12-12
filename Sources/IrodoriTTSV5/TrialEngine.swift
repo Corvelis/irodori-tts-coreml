@@ -1,3 +1,8 @@
+/// Work performed while preparing the first speech segment.
+public enum IrodoriV5PreloadStage: Sendable, Equatable {
+    case preparing, reference, style, text, generation, decoder(Int)
+}
+
 #if arch(arm64)
 import CoreML
 import Foundation
@@ -201,14 +206,22 @@ public actor IrodoriV5Engine {
         try synthesize(request, retainAudio: false).metrics
     }
 
+    /// Prepare one segment without walking through an entire document.
+    /// Subsequent calls to synthesize still generate every segment.
+    public func preloadFirstSegment(_ request: IrodoriV5Request,
+                                    progress: @Sendable @escaping (IrodoriV5PreloadStage) -> Void) throws -> IrodoriV5Metrics {
+        try synthesize(request, retainAudio: false, firstSegmentProgress: progress).metrics
+    }
+
     public func synthesize(_ request: IrodoriV5Request) throws -> IrodoriV5Result {
         try synthesize(request, retainAudio: true)
     }
 
-    private func synthesize(_ request: IrodoriV5Request, retainAudio: Bool) throws -> IrodoriV5Result {
+    private func synthesize(_ request: IrodoriV5Request, retainAudio: Bool,
+                            firstSegmentProgress: (@Sendable (IrodoriV5PreloadStage) -> Void)? = nil) throws -> IrodoriV5Result {
         let delivery: V5Delivery = IrodoriV5Markup.matches(in: request.text).isEmpty ? .plain : .markup
         return try synthesize(text: request.text, style: request.style, seed: request.seed, referenceURL: request.referenceURL,
-                              delivery: delivery, splitLongText: true, retainAudio: retainAudio)
+                              delivery: delivery, splitLongText: true, retainAudio: retainAudio, firstSegmentProgress: firstSegmentProgress)
     }
 
     /// Releases the session and all cached conditioning before replacing or removing its files.
@@ -240,12 +253,14 @@ public actor IrodoriV5Engine {
 
     private func synthesize(text prompt: String, style instruction: String, seed: UInt32, referenceURL: URL?,
                             delivery: V5Delivery = .plain,
-                            splitLongText: Bool, retainAudio: Bool) throws -> IrodoriV5Result {
+                            splitLongText: Bool, retainAudio: Bool,
+                            firstSegmentProgress: (@Sendable (IrodoriV5PreloadStage) -> Void)? = nil) throws -> IrodoriV5Result {
         try Task.checkCancellation()
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw IrodoriV5Error.input("読み上げる文章を入力してください。")
         }
         let start = monotonicMS()
+        firstSegmentProgress?(.preparing)
         let memory = MemorySampler()
         let needsSetup = session == nil
         let session = try getSession()
@@ -265,12 +280,18 @@ public actor IrodoriV5Engine {
         var durationMS = 0.0
         var ditMS = 0.0
         var decoderMS = 0.0
+        try Task.checkCancellation()
+        if referenceURL != nil { firstSegmentProgress?(.reference) }
         let speaker = try measure(&referenceMS) {
             try autoreleasepool { try referenceURL.map { try session.reference($0) } }
         }
+        try Task.checkCancellation()
+        if !instruction.isEmpty { firstSegmentProgress?(.style) }
         let style = try measure(&styleMS) {
             try autoreleasepool { try session.style(instruction) }
         }
+        try Task.checkCancellation()
+        firstSegmentProgress?(.text)
         let maximumContext = session.models.manifest.ditFunctions.map(\.context).max() ?? 96
         let capacity = min(session.models.manifest.textTokenCapacity ?? TrialEmbeddings.slots,
                            maximumContext - (speaker?.tokens ?? 0) - (style?.tokens ?? 0))
@@ -299,12 +320,14 @@ public actor IrodoriV5Engine {
                 continue
             }
             let conditions = [text, speaker, style].compactMap { $0 }
+            try Task.checkCancellation()
+            firstSegmentProgress?(.generation)
             let latents = try measure(&ditMS) {
                 try autoreleasepool { try session.dit.generate(frames: frames, seed: seed, conditions: conditions,
                                                           preparing: !retainAudio && segments == 0) }
             }
             try measure(&decoderMS) {
-                let decoded = try autoreleasepool { try session.decoder.render(latents) }
+                let decoded = try autoreleasepool { try session.decoder.render(latents, progress: firstSegmentProgress) }
                 let segment = decoded.prefix(TrialDiT.trimmedFrames(latents) * 1920)
                 guard !segment.isEmpty, segment.allSatisfy(\.isFinite) else {
                     throw IrodoriV5Error.model("有効な音声を生成できませんでした。")
@@ -315,7 +338,9 @@ public actor IrodoriV5Engine {
             segments += 1
             longestTextTokens = max(longestTextTokens, text.tokens)
             latentFrames += frames
+            if firstSegmentProgress != nil { break }
         }
+        try Task.checkCancellation()
         let load = setupMS + session.models.loadMS
         let synthesis = max(0, monotonicMS() - start - load)
         let metrics = IrodoriV5Metrics(audioSeconds: Double(sampleCount) / Double(IrodoriV5Audio.sampleRate),
@@ -371,6 +396,8 @@ public actor IrodoriV5Engine {
 
     private var unsupported: IrodoriV5Error { .model("Irodori v5 の実行には Apple Silicon が必要です。") }
 
+    public func preloadFirstSegment(_ request: IrodoriV5Request,
+                                    progress: @Sendable @escaping (IrodoriV5PreloadStage) -> Void) throws -> IrodoriV5Metrics { throw unsupported }
     public func preload(_ request: IrodoriV5Request) throws -> IrodoriV5Metrics { throw unsupported }
     public func synthesize(_ request: IrodoriV5Request) throws -> IrodoriV5Result { throw unsupported }
     public func unload() {}

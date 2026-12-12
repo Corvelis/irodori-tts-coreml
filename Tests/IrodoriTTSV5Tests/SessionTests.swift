@@ -2,6 +2,33 @@ import XCTest
 import IrodoriTTSV5
 
 final class SessionTests: XCTestCase {
+    func testPreloadWarmsOnlyFirstSegmentAndPreservesFullSynthesis() async throws {
+        guard #available(macOS 15, iOS 18, *),
+              let models = ProcessInfo.processInfo.environment["IRODORI_V5_TEST_MODELS"] else {
+            throw XCTSkip("Set IRODORI_V5_TEST_MODELS to a local v5 model folder")
+        }
+        let engine = IrodoriV5Engine(modelDirectory: URL(fileURLWithPath: models))
+        let request = IrodoriV5Request(text: String(repeating: "今日はいい天気なので、近くの公園まで散歩に行きましょう。", count: 6))
+        let progress = StageLog()
+        let ready = try await engine.preloadFirstSegment(request) { progress.append($0) }
+        XCTAssertEqual(ready.segments, 1)
+        XCTAssertEqual(progress.stages, [.preparing, .text, .generation, .decoder(0), .decoder(1), .decoder(2), .decoder(3)])
+        let full = try await engine.synthesize(request)
+        XCTAssertGreaterThan(full.metrics.segments, 1)
+        XCTAssertGreaterThan(full.metrics.audioSeconds, ready.audioSeconds)
+        let cancelled = Task {
+            try await engine.preloadFirstSegment(request) { stage in
+                if stage == .text { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        do {
+            _ = try await cancelled.value
+            XCTFail("Cancelled preload unexpectedly completed")
+        } catch is CancellationError {}
+        let retry = try await engine.preloadFirstSegment(request) { _ in }
+        XCTAssertEqual(retry.latentFrames, ready.latentFrames)
+    }
+
     func testPreloadAndConditionChanges() async throws {
         guard #available(macOS 15, iOS 18, *),
               let models = ProcessInfo.processInfo.environment["IRODORI_V5_TEST_MODELS"] else {
@@ -36,4 +63,11 @@ final class SessionTests: XCTestCase {
             XCTAssertEqual(restored.samples.count, original.samples.count)
         }
     }
+}
+
+private final class StageLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [IrodoriV5PreloadStage] = []
+    func append(_ stage: IrodoriV5PreloadStage) { lock.withLock { values.append(stage) } }
+    var stages: [IrodoriV5PreloadStage] { lock.withLock { values } }
 }

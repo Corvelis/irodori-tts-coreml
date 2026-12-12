@@ -108,8 +108,10 @@ struct TrialDecoder {
         }
     }
 
-    func render(_ latent: [Float]) throws -> [Float] {
+    func render(_ latent: [Float], progress: (@Sendable (IrodoriV5PreloadStage) -> Void)? = nil) throws -> [Float] {
         let frames = latent.count / 32
+        try Task.checkCancellation()
+        progress?(.decoder(0))
         let first = try autoreleasepool {
             let model = try models.model("decoder_stage_0", units: .cpuOnly, slot: "decoder0")
             let input = try floatArray([1, frames, 32], values: latent)
@@ -118,10 +120,16 @@ struct TrialDecoder {
             try signal.copy(from: trialOutput(prediction, name: "out_0"), crop: 0, length: frames, offset: 0)
             return signal
         }
+        try Task.checkCancellation()
+        progress?(.decoder(1))
         let (model1, width1) = try firstStage(frames: frames)
         let stage1 = try decode(first, with: model1, width: width1, halo: 5, scale: 12, outputChannels: 768)
+        try Task.checkCancellation()
+        progress?(.decoder(2))
         let (model2, width2) = try secondStage(frames: frames)
         let stage2 = try decode(stage1, with: model2, width: width2, halo: 5, scale: 10, outputChannels: 384)
+        try Task.checkCancellation()
+        progress?(.decoder(3))
         let width3 = !conversation && frames == 28 ? 3360 : 1536
         let model3 = try models.model("decoder_stage_3_2d_fixed_w\(width3)", units: .cpuAndNeuralEngine, slot: "decoder3")
         return try decode(stage2, with: model3, width: width3, halo: 10, scale: 16, outputChannels: 1).data.map(Float.init)
