@@ -122,7 +122,9 @@ final class V5PlainTextTokenizer {
         let score: Double
     }
 
-    private let pieces: [String: Piece]
+    // Swift String keys merge canonically equivalent spellings. The model
+    // gives "です" and "て\u{3099}す" distinct IDs and unigram scores.
+    private let pieces: [Data: Piece]
     private let maxPieceBytes: Int
     private let unknownScore: Double
     private let specialIDs: [String: Int]
@@ -136,14 +138,14 @@ final class V5PlainTextTokenizer {
               let preTokenizer = root["pre_tokenizer"] as? [String: Any],
               preTokenizer["prepend_scheme"] as? String == "never",
               preTokenizer["replacement"] as? String == "▁" else { throw IrodoriV5Error.model("V5 tokenizer metadata") }
-        var mapped = [String: Piece](minimumCapacity: rows.count)
+        var mapped = [Data: Piece](minimumCapacity: rows.count)
         var longest = 0
         var minimum = Double.infinity
         for (id, row) in rows.enumerated() {
             guard row.count == 2, let text = row[0] as? String, let score = row[1] as? Double else {
                 throw IrodoriV5Error.model("V5 tokenizer vocabulary")
             }
-            mapped[text] = Piece(id: id, score: score)
+            mapped[Data(text.utf8)] = Piece(id: id, score: score)
             longest = max(longest, text.utf8.count)
             minimum = min(minimum, score)
         }
@@ -311,8 +313,8 @@ final class V5PlainTextTokenizer {
             var hasSinglePiece = false
             for j in (i + 1)..<bounds.count {
                 if bounds[j] - bounds[i] > maxPieceBytes { break }
-                let text = String(decoding: bytes[bounds[i]..<bounds[j]], as: UTF8.self)
-                guard let piece = pieces[text] else { continue }
+                let key = Data(bytes[bounds[i]..<bounds[j]])
+                guard let piece = pieces[key] else { continue }
                 if j == i + 1 { hasSinglePiece = true }
                 let score = best[i] + piece.score
                 if score > best[j] { best[j] = score; previous[j] = i; chosen[j] = piece.id }
@@ -328,7 +330,8 @@ final class V5PlainTextTokenizer {
         while cursor > 0 {
             if chosen[cursor] == 0 {
                 for byte in bytes[bounds[previous[cursor]]..<bounds[cursor]].reversed() {
-                    result.append(pieces[String(format: "<0x%02X>", byte)]?.id ?? 0)
+                    let key = Data(String(format: "<0x%02X>", byte).utf8)
+                    result.append(pieces[key]?.id ?? 0)
                 }
             } else { result.append(chosen[cursor]) }
             cursor = previous[cursor]
