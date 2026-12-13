@@ -12,7 +12,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE_RELEASE = "v0.3.0-beta.1"
+CODE_RELEASE = "v0.3.0"
 MODEL_RELEASE = "0.1.0"
 
 

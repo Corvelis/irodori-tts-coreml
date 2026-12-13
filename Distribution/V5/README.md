@@ -20,7 +20,7 @@ iPhone（iOS 18以降）とApple Silicon Mac（macOS 15以降）で、日本語�
 
 ## 使い方
 
-1. [GitHubのv5 Preview](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0-beta.1)のサンプルアプリをXcodeで起動します。
+1. [GitHubのv0.3.0リリース](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0)のサンプルアプリをXcodeで起動します。
 2. **モデル** タブで **INT8** を選び、**Hugging Faceからダウンロード** を押します。
 3. **合成** タブで日本語の文章を入力し、**合成** を押します。ささやきなどのタグや参照音声も使えます。
 
@@ -31,7 +31,7 @@ iPhone（iOS 18以降）とApple Silicon Mac（macOS 15以降）で、日本語�
 | INT8 | 約1.46 GiB | 初めて使うとき |
 | FP16 | 約2.23 GiB | INT8と聴き比べるとき |
 
-[サンプルアプリの使い方](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0-beta.1/docs/V5.md) · [Swift Packageのコード例](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0-beta.1/docs/V5.md#swift-package)
+[サンプルアプリの使い方](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0/docs/V5.md) · [Swift Packageのコード例](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0/docs/V5.md#swift-package)
 
 ## 速度の目安
 
@@ -50,4 +50,4 @@ RTFは合成時間を音声の長さで割った値です。速度とメモリ�
 
 ## English
 
-A community Core ML conversion of Irodori TTS v5 Small MF for iPhone (iOS 18+) and Apple Silicon Mac (macOS 15+). In the sample app's **モデル** tab, download INT8 (about 1.46 GiB) or FP16 (about 2.23 GiB). Use **合成** to generate speech and **ダウンロード版を削除** to free storage. [Sample app and Swift Package setup](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0-beta.1/docs/V5.en.md)
+A community Core ML conversion of Irodori TTS v5 Small MF for iPhone (iOS 18+) and Apple Silicon Mac (macOS 15+). In the sample app's **モデル** tab, download INT8 (about 1.46 GiB) or FP16 (about 2.23 GiB). Use **合成** to generate speech and **ダウンロード版を削除** to free storage. [Sample app and Swift Package setup](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.3.0/docs/V5.en.md)

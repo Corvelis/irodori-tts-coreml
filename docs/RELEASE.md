@@ -1,8 +1,25 @@
 # 配布内容と互換性
 
+## Irodori TTS v5 Small MF（v0.3.0）
+
+[GitHub Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0) · [日本語ガイド](V5.md) · [English guide](V5.en.md)
+
+- iOS 18以降のiPhoneとmacOS 15以降のApple Silicon Macで動作します。
+- サンプルを試すには `irodori-tts-coreml-source-0.3.0.zip` を展開し、Xcodeで `Examples/IrodoriV5Trial.xcodeproj` を開きます。
+- Swift Packageを使う場合は、Exact Versionに `0.3.0` を指定し、製品 `IrodoriTTSV5` を選びます。
+- [モデル v0.1.0](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML/tree/v0.1.0) は別配布です。アプリの「モデル」タブでINT8（約1.46 GiB）またはFP16（約2.23 GiB）をダウンロードできます。
+
+ZIPと同じフォルダーにチェックサムを保存し、次のコマンドで照合できます。
+
+```sh
+shasum -a 256 -c irodori-tts-coreml-source-0.3.0.zip.sha256
+```
+
+## Irodori TTS v4.1 Small MF（v0.2.0）
+
 Version **0.2.0** · [GitHub Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.2.0) · [モデル取得ガイド](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/docs/HUGGINGFACE.md)
 
-## ソース配布
+### ソース配布
 
 `irodori-tts-coreml-source-0.2.0.zip` にSwift SDK、iPhone / Macサンプル、Mac CLI、変換の参考コード、ドキュメントとライセンスを含みます。モデルは別途取得してください。
 
@@ -14,7 +31,7 @@ ZIPの照合にはReleaseにある `.zip.sha256` を同じフォルダへ保存�
 shasum -a 256 -c irodori-tts-coreml-source-0.2.0.zip.sha256
 ```
 
-## モデル配布
+### モデル配布
 
 [Hugging Faceのモデル一式](https://huggingface.co/AILogDev/Irodori-TTS-v4.1-Small-MF-CoreML)は、選択した版のCore MLパッケージ、tokenizer、config、補助metadata、manifestと部品別ライセンスを含みます。現行版は約2.99 GB / bundleVersion `0.1.0`、軽量INT8版は約1.96 GB / bundleVersion `0.2.0-int8`です。
 
@@ -22,11 +39,11 @@ Hugging Faceリポジトリのルートに現行版、`int8/` に軽量版を配
 
 SDK `0.2.0`は両方の一式を読み込めます。軽量版にはiOS 18 / macOS 15以降が必要です。取得URLと固定commitは[モデル取得ガイド](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/docs/HUGGINGFACE.md)にあります。manifestの各ファイルサイズ・SHA-256はCLIの `verify` またはSDKの `ModelBundle.validate(at:verifyHashes: true)` で照合できます。
 
-## 音声の透かし
+### 音声の透かし
 
 AudioSeal付与・検出モデルを含み、SDKとサンプルは生成音声への付与を標準で有効にします。再生PCMと保存WAVには同じ透かしが含まれます。[透かしの利用](https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/docs/WATERMARK.md)を参照してください。
 
-## 実行要件と制約
+### 実行要件と制約
 
 iOS 17以降 / macOS 14以降が対象です。開発にはApple Silicon MacとXcodeを使用します。実行時はAppleフレームワークを使用し、出力は48 kHz mono PCM16です。参照音声と日本語のVoice Design指示は任意です。
 
@@ -36,7 +53,7 @@ iOS 17以降 / macOS 14以降が対象です。開発にはApple Silicon MacとX
 
 変換コードは参考実装です。一般利用には配布済みモデルを使い、独自に再変換したモデルは生成音声と数値誤差を検証してください。
 
-## 利用条件
+### 利用条件
 
 SDK・サンプルの新規部分はApache-2.0です。モデルと上流由来部分にはMIT / Apache-2.0の部品別条件が適用されます。同梱の `LICENSES/`、`NOTICE`、`THIRD_PARTY_NOTICES.md` を保持してください。
 
