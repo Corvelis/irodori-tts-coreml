@@ -6,6 +6,14 @@ iPhoneとMacで、日本語の音声を端末内で生成できます。ささ�
 
 [English](docs/V5.en.md) · [Hugging Face モデル](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML)
 
+<!-- v5-demo:ja -->
+**iPhoneでの音声合成デモ（1分1秒・音声あり）**
+
+[![Irodori TTS v5のデモ。iPhoneの機内モードで日本語の音声を合成](docs/images/irodori-v5-ja.jpg)](https://github.com/Corvelis/irodori-tts-coreml/releases/download/v0.3.0-beta.1/irodori-v5-ja.mp4)
+
+機内モードのiPhoneで、ささやきや声の表情を聴き比べ、作った声で別の文章を読み上げます。 [日本語版をダウンロード（MP4）](https://github.com/Corvelis/irodori-tts-coreml/releases/download/v0.3.0-beta.1/irodori-v5-ja.mp4)
+<!-- /v5-demo -->
+
 ## サンプルアプリを試す
 
 1. [v5 Previewのソース](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0-beta.1)を入手し、Xcodeで `Examples/IrodoriV5Trial.xcodeproj` を開きます。`IrodoriV5Trial` を選び、Macまたは接続したiPhoneで実行します。iPhoneの署名設定は[起動手順](docs/V5.md#起動する)を参照してください。

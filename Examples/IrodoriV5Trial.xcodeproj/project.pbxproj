@@ -6,9 +6,9 @@
 	objects = {
 		51858F570000000000000001 = { isa = PBXProject; buildConfigurationList = 51858F570000000000000008; compatibilityVersion = "Xcode 14.0"; developmentRegion = ja; hasScannedForEncodings = 0; knownRegions = (ja, en, Base,); mainGroup = 51858F570000000000000002; packageReferences = (51858F57000000000000000C,); productRefGroup = 51858F570000000000000004; projectDirPath = ""; projectRoot = ""; targets = (51858F570000000000000005,); };
 		51858F570000000000000002 = { isa = PBXGroup; children = (51858F570000000000000003, 51858F570000000000000004,); sourceTree = "<group>"; };
-		51858F570000000000000003 = { isa = PBXGroup; children = (51858F570000000000000020, 51858F570000000000000021, 51858F570000000000000022, 51858F570000000000000023, 51858F570000000000000024, 51858F570000000000000025,); path = IrodoriV5Trial; sourceTree = "<group>"; };
+		51858F570000000000000003 = { isa = PBXGroup; children = (51858F570000000000000020, 51858F570000000000000021, 51858F570000000000000022, 51858F570000000000000023, 51858F570000000000000024, 51858F570000000000000025, 51858F570000000000000026,); path = IrodoriV5Trial; sourceTree = "<group>"; };
 		51858F570000000000000004 = { isa = PBXGroup; children = (51858F570000000000000007,); name = Products; sourceTree = "<group>"; };
-		51858F570000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = 51858F570000000000000009; buildPhases = (51858F570000000000000006, 51858F57000000000000000A,); buildRules = (); dependencies = (); name = IrodoriV5Trial; packageProductDependencies = (51858F57000000000000000D,); productName = IrodoriV5Trial; productReference = 51858F570000000000000007; productType = "com.apple.product-type.application"; };
+		51858F570000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = 51858F570000000000000009; buildPhases = (51858F570000000000000006, 51858F57000000000000000A, 51858F57000000000000000E,); buildRules = (); dependencies = (); name = IrodoriV5Trial; packageProductDependencies = (51858F57000000000000000D,); productName = IrodoriV5Trial; productReference = 51858F570000000000000007; productType = "com.apple.product-type.application"; };
 		51858F570000000000000006 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (51858F570000000000000040, 51858F570000000000000041, 51858F570000000000000042, 51858F570000000000000043, 51858F570000000000000044, 51858F570000000000000045,); runOnlyForDeploymentPostprocessing = 0; };
 		51858F570000000000000007 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = IrodoriV5Trial.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		51858F570000000000000008 = { isa = XCConfigurationList; buildConfigurations = (51858F57000000000000000F, 51858F570000000000000010,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
@@ -17,6 +17,9 @@
 		51858F57000000000000000B = { isa = PBXBuildFile; productRef = 51858F57000000000000000D; };
 		51858F57000000000000000C = { isa = XCLocalSwiftPackageReference; relativePath = ..; };
 		51858F57000000000000000D = { isa = XCSwiftPackageProductDependency; package = 51858F57000000000000000C; productName = IrodoriTTSV5; };
+		51858F57000000000000000E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (51858F570000000000000046,); runOnlyForDeploymentPostprocessing = 0; };
+		51858F570000000000000026 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		51858F570000000000000046 = { isa = PBXBuildFile; fileRef = 51858F570000000000000026; };
 		51858F570000000000000020 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrodoriV5TrialApp.swift; sourceTree = "<group>"; };
 		51858F570000000000000040 = { isa = PBXBuildFile; fileRef = 51858F570000000000000020; };
 		51858F570000000000000021 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelStorageView.swift; sourceTree = "<group>"; };
@@ -34,8 +37,10 @@
 		51858F570000000000000011 = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-iOS";
+				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=macosx*]" = "AppIcon-macOS";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Irodori V5";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -43,7 +48,7 @@
 				"INFOPLIST_FILE[sdk=iphone*]" = "IrodoriV5Trial/Info-iOS.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1.11;
+				MARKETING_VERSION = 0.1.12;
 				PRODUCT_BUNDLE_IDENTIFIER = app.stackchan.pet.irodoriv5trial;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = app.stackchan.pet.irodoriv5trial.mac;
 				PRODUCT_NAME = IrodoriV5Trial;
@@ -59,8 +64,10 @@
 		51858F570000000000000012 = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-iOS";
+				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=macosx*]" = "AppIcon-macOS";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Irodori V5";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -68,7 +75,7 @@
 				"INFOPLIST_FILE[sdk=iphone*]" = "IrodoriV5Trial/Info-iOS.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 0.1.11;
+				MARKETING_VERSION = 0.1.12;
 				PRODUCT_BUNDLE_IDENTIFIER = app.stackchan.pet.irodoriv5trial;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = app.stackchan.pet.irodoriv5trial.mac;
 				PRODUCT_NAME = IrodoriV5Trial;

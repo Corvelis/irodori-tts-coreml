@@ -1,7 +1,7 @@
 ---
 license: other
 license_name: mit-and-apache-2.0
-license_link: NOTICE
+license_link: https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML/blob/v0.1.0/NOTICE
 base_model: Aratako/Irodori-TTS-v5-Small-MF
 language: ja
 library_name: coreml
