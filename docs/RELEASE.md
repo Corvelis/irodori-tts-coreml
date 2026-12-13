@@ -1,19 +1,23 @@
 # 配布内容と互換性
 
-## Irodori TTS v5 Small MF（v0.3.0）
+## Irodori TTS v5 Small MF（v0.3.1）
 
-[GitHub Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0) · [日本語ガイド](V5.md) · [English guide](V5.en.md)
+[GitHub Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.1) · [日本語ガイド](V5.md) · [English guide](V5.en.md)
 
 - iOS 18以降のiPhoneとmacOS 15以降のApple Silicon Macで動作します。
-- サンプルを試すには `irodori-tts-coreml-source-0.3.0.zip` を展開し、Xcodeで `Examples/IrodoriV5Trial.xcodeproj` を開きます。
-- Swift Packageを使う場合は、Exact Versionに `0.3.0` を指定し、製品 `IrodoriTTSV5` を選びます。
+- サンプルを試すには `irodori-tts-coreml-source-0.3.1.zip` を展開し、Xcodeで `Examples/IrodoriV5Trial.xcodeproj` を開きます。
+- Swift Packageを使う場合は、Exact Versionに `0.3.1` を指定し、製品 `IrodoriTTSV5` を選びます。
 - [モデル v0.1.0](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML/tree/v0.1.0) は別配布です。アプリの「モデル」タブでINT8（約1.46 GiB）またはFP16（約2.23 GiB）をダウンロードできます。
 
 ZIPと同じフォルダーにチェックサムを保存し、次のコマンドで照合できます。
 
 ```sh
-shasum -a 256 -c irodori-tts-coreml-source-0.3.0.zip.sha256
+shasum -a 256 -c irodori-tts-coreml-source-0.3.1.zip.sha256
 ```
+
+### v0.3.1 の変更点
+
+iPhone・Macのサンプルアプリにライセンス原文と権利表示を同梱しました。**モデル** と **参照音声** の各タブから **利用条件とライセンス** を開けます。モデルの再ダウンロードは不要です。合成処理とモデルの配布版は [v0.3.0](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.0) から変更していません。
 
 ## Irodori TTS v4.1 Small MF（v0.2.0）
 

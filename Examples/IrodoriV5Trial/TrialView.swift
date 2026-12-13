@@ -109,6 +109,10 @@ struct TrialView: View {
                     }
                     .pickerStyle(.menu)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if model.selectedReference != nil {
+                        Text("他の人の声を再現するには、本人の明示的な同意が必要です。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 .disabled(model.busy)
                 HStack(spacing: 10) {
@@ -241,6 +245,13 @@ struct TrialView: View {
                 Text("WAV、M4A、MP3 などを登録できます。30秒を超える音声は先頭30秒を使います。")
             }
             .disabled(!model.ready || model.busy)
+            Section {
+                Text("利用許可のある録音を使ってください。他の人の声を再現するには、本人の明示的な同意が必要です。")
+                    .font(.subheadline)
+                Text("無断のなりすましや、人を欺いたり誤情報を広めたりするための利用は禁止です。")
+                    .font(.subheadline)
+                LicenseButton()
+            }
             Section("登録済み") {
                 Button { model.select(nil) } label: {
                     HStack {

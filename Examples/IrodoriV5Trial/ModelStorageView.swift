@@ -24,6 +24,9 @@ struct ModelStorageView: View {
                     variantRow(variant)
                 }
             }
+            Section {
+                LicenseButton()
+            }
         }
         .navigationTitle("モデル")
         .confirmationDialog("モデルを削除しますか？", isPresented: $confirming,
