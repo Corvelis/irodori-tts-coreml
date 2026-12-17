@@ -13,7 +13,7 @@ struct SynthesisHistory {
             guard !values.isEmpty else { return nil }
             let sorted = values.sorted()
             count = sorted.count
-            belowTarget = sorted.prefix { $0 < 0.05 }.count
+            belowTarget = sorted.prefix { $0 <= 0.02 }.count
             median = (sorted[(count - 1) / 2] + sorted[count / 2]) / 2
             p95 = sorted[(95 * count - 1) / 100] // nearest rank
         }
@@ -37,13 +37,14 @@ final class TrialViewModel: ObservableObject {
         let format: IrodoriV5ModelVariant
         let downloaded: Bool
 
-        var label: String { format.label }
+        var standalone: Bool { format == .pdd2 }
+        var label: String { standalone ? "PDD2" : "MF " + format.label }
 
         static func manual(in directory: URL) -> [Installation] {
             IrodoriV5ModelVariant.allCases.compactMap { expected in
                 let url = directory.appendingPathComponent(expected.localFolder, isDirectory: true)
                 guard let format = try? IrodoriV5ModelBundle.variant(at: url),
-                      expected == .fp16 || format == .int8 else { return nil }
+                      format == expected || (expected == .fp16 && format == .int8) else { return nil }
                 return Installation(url: url, format: format, downloaded: false)
             }
         }
@@ -82,8 +83,32 @@ final class TrialViewModel: ObservableObject {
     @Published private(set) var ready = false
     @Published private(set) var installations = [Installation]()
     @Published private(set) var activeModel: Installation?
+    typealias Generator = IrodoriV5Distillation.Generator
+    typealias Decoder = IrodoriV5Distillation.Decoder
+    @Published private(set) var generators: [Generator] = [.mf]
+    @Published private(set) var decoders: [Decoder] = [.original]
+    @Published private(set) var generator: Generator = .mf
+    @Published private(set) var decoder: Decoder = .original
+    @Published private(set) var extensionBytes: UInt64?
     @Published private(set) var warmed = false
     @Published private(set) var preloadStarted: Date?
+    private var draftTask: Task<Void, Never>?
+    private var draftMS: Double?
+    @Published private(set) var autoRender = UserDefaults.standard.bool(forKey: "trialAutoRender")
+    @Published private(set) var renderReady = false
+    @Published private(set) var usedDraft = false
+    private var latest: (request: IrodoriV5Request, task: Task<IrodoriV5Result, Error>)?
+
+    func setAutoRender(_ enabled: Bool) {
+        guard !busy, autoRender != enabled else { return }
+        autoRender = enabled
+        UserDefaults.standard.set(enabled, forKey: "trialAutoRender")
+        inputChanged()
+    }
+
+    private var hasSession = false
+    @Published private(set) var lastDraftMS: Double?
+    @Published private(set) var lastPlaybackMS: Double?
     private var preloadTask: Task<Void, Never>?
     private var preloadID: UUID?
     private var stageStarted = ContinuousClock.now
@@ -106,7 +131,7 @@ final class TrialViewModel: ObservableObject {
 
     private let documents: URL
     private let store: IrodoriV5ModelStore
-    private let modelSource: IrodoriV5ModelSource
+    private let modelSource: IrodoriV5ModelSource?
     private var downloadTask: Task<Void, Never>?
     private var downloadID: UUID?
     var models: URL { activeModel?.url ?? documents.appendingPathComponent("Models") }
@@ -115,7 +140,7 @@ final class TrialViewModel: ObservableObject {
     private let clipDirectory: URL
     private var player: AVAudioPlayer?
 
-    init(documents: URL, support: URL, cache: URL, modelSource: IrodoriV5ModelSource = .preview) {
+    init(documents: URL, support: URL, cache: URL, modelSource: IrodoriV5ModelSource? = nil) {
         self.documents = documents
         self.modelSource = modelSource
         store = IrodoriV5ModelStore(directory: support.appendingPathComponent("IrodoriVoiceLab/Downloads"))
@@ -132,12 +157,166 @@ final class TrialViewModel: ObservableObject {
 
     func clearHistory() { history = SynthesisHistory() }
 
+    private var extensionRoot: URL { documents.appendingPathComponent("DeNA", isDirectory: true) }
+    @Published private(set) var accelerated = (UserDefaults.standard.object(forKey: "trialFast384") as? Bool) ?? true
+    @Published private(set) var fastText = (UserDefaults.standard.object(forKey: "trialFastText") as? Bool) ?? true
+    @Published private(set) var fastTextInstalled = false
+    var canUseFastText: Bool { !standalone && canAccelerate && accelerated && generator == .pdd2 && fastTextInstalled }
+    var standalone: Bool { activeModel?.standalone == true }
+    var usingFastText: Bool { standalone || (canUseFastText && fastText) }
+    @Published private(set) var standaloneBytes: UInt64?
+    #if os(iOS)
+    private static let defaultCompact = true
+    #else
+    private static let defaultCompact = false
+    #endif
+    @Published private(set) var compactMemory = (UserDefaults.standard.object(forKey: "trialCompactMemory") as? Bool) ?? TrialViewModel.defaultCompact
+    func setCompactMemory(_ value: Bool) {
+        guard !busy, usingFastText, compactMemory != value else { return }
+        keepPreviousClip()
+        compactMemory = value
+        UserDefaults.standard.set(value, forKey: "trialCompactMemory")
+        resetEngine()
+    }
+    @Published private(set) var hasFlexibleGraph = false
+    var canAccelerate: Bool { standalone || activeModel?.format == .int8 && decoder == .w384 && hasFlexibleGraph }
+    var hasExtensions: Bool { generators.count > 1 || decoders.count > 1 }
+    var configurationLabel: String {
+        guard let activeModel else { return "Irodori V5" }
+        if standalone { return "PDD2 単体 · INT8 · w384" + (compactMemory ? " · 省メモリ" : "") }
+        let name = generator == .mf ? "Small MF" : "DeNA " + generator.rawValue
+        return name + " · " + activeModel.label + (decoder == .original ? "" : " · " + decoder.rawValue)
+            + (usingFastText ? (compactMemory ? " · 省メモリ" : " · 最速") : (canAccelerate && accelerated ? " · 高速" : ""))
+    }
+
+    private func newEngine() -> IrodoriV5Engine {
+        if standalone {
+            return IrodoriV5Engine(modelDirectory: models, referenceLibrary: library,
+                distillation: .standalonePDD2(at: models, compactMemory: compactMemory))
+        }
+        let choice = IrodoriV5Distillation(directory: extensionRoot, generator: generator,
+                                            decoder: decoder, accelerated: canAccelerate && accelerated, fastText: usingFastText,
+                                            compactMemory: usingFastText && compactMemory)
+        let useExtension = generator != .mf || decoder != .original
+        return IrodoriV5Engine(modelDirectory: models, referenceLibrary: library,
+                               distillation: useExtension ? choice : nil)
+    }
+
+    private func keepPreviousClip() {
+        stopPlayback()
+        clearCandidate()
+        if let clip = currentClip {
+            if let previousClip { try? FileManager.default.removeItem(at: previousClip.url) }
+            previousClip = Preview(label: configurationLabel, seed: clip.result.seed, url: clip.url)
+        }
+        currentClip = nil
+        status = nil
+    }
+
+    func setFastText(_ value: Bool) {
+        guard !busy, canUseFastText, value != fastText else { return }
+        keepPreviousClip()
+        fastText = value
+        UserDefaults.standard.set(value, forKey: "trialFastText")
+        resetEngine()
+    }
+
+    func setAccelerated(_ value: Bool) {
+        guard !busy, canAccelerate, value != accelerated else { return }
+        keepPreviousClip()
+        accelerated = value
+        UserDefaults.standard.set(value, forKey: "trialFast384")
+        resetEngine()
+    }
+
+    func choose(generator newGenerator: Generator, decoder newDecoder: Decoder) {
+        guard !busy, activeModel?.format == .int8, generators.contains(newGenerator), decoders.contains(newDecoder),
+              generator != newGenerator || decoder != newDecoder else { return }
+        keepPreviousClip()
+        generator = newGenerator
+        decoder = newDecoder
+        hasFlexibleGraph = IrodoriV5Distillation(directory: extensionRoot, generator: newGenerator,
+                                                  decoder: newDecoder).flexibleDecoder != nil
+        UserDefaults.standard.set(generator.rawValue, forKey: "trialGenerator")
+        UserDefaults.standard.set(decoder.rawValue, forKey: "trialDecoder")
+        resetEngine()
+    }
+
+    func cancelDraft() {
+        latest?.task.cancel()
+        latest = nil
+        renderReady = false
+        draftTask?.cancel()
+        draftTask = nil
+        draftMS = nil
+    }
+
+    func inputChanged() {
+        cancelDraft()
+        guard hasSession, canAccelerate, (accelerated || standalone), !busy,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let request = try? makeRequest(text: text, style: style, seed: seed, reference: selectedReference) else { return }
+        // Never render an entire document during an edit. Only the latest
+        // request is retained, and nothing is played or saved until a tap.
+        if autoRender && text.count <= 80 {
+            draftTask = Task(priority: .userInitiated) { [weak self, engine] in
+                do {
+                    try await Task.sleep(for: .milliseconds(350))
+                    try Task.checkCancellation()
+                    let job = Task(priority: .userInitiated) { try await engine.synthesize(request) }
+                    self?.latest = (request, job)
+                    _ = try await job.value
+                    try Task.checkCancellation()
+                    self?.renderReady = true
+                } catch {
+                    if !Task.isCancelled { self?.latest = nil }
+                }
+            }
+            return
+        }
+        let delay = usingFastText ? 90 : 180
+        draftTask = Task(priority: .userInitiated) { [weak self, engine] in
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+                try Task.checkCancellation()
+                let start = ProcessInfo.processInfo.systemUptime
+                try await engine.prepareInput(request)
+                try Task.checkCancellation()
+                self?.draftMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            } catch {
+                // Incomplete tags and partial edits are validated again on Generate.
+            }
+        }
+    }
+
     private func resetEngine() {
+        cancelDraft()
+        hasSession = false
+        lastDraftMS = nil
+        lastPlaybackMS = nil
         clearHistory()
         metrics = nil
         warmed = false
         // Release the previous session and its cached plans, keeping saved audio available.
-        engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library)
+        engine = newEngine()
+    }
+
+    var canStageStandalone: Bool {
+        standaloneBytes == nil && fastTextInstalled && generators.contains(.pdd2) &&
+        decoders.contains(.w384) && installations.contains { $0.format == .int8 }
+    }
+
+    func stageStandalone() {
+        guard !busy, canStageStandalone, let base = installations.first(where: { $0.format == .int8 })?.url else { return }
+        let source = extensionRoot
+        let output = documents.appendingPathComponent("Models-PDD2", isDirectory: true)
+        _ = run("単体モデルを準備中…", refreshStorage: true) {
+            try await Task.detached(priority: .utility) {
+                try IrodoriV5Distillation.stageStandalonePDD2(base: base, extensionRoot: source, destination: output)
+            }.value
+            UserDefaults.standard.set("pdd2", forKey: "trialWeightFormat")
+            self.storageMessage = "PDD2 単体版に切り替えました。元のモデルはそのままです。"
+        }
     }
 
     func chooseModel(_ format: IrodoriV5ModelVariant) {
@@ -162,19 +341,31 @@ final class TrialViewModel: ObservableObject {
         }
         if choices != installations { installations = choices }
         let preferred = UserDefaults.standard.string(forKey: "trialWeightFormat")
+        standaloneBytes = choices.first { $0.standalone }.map { IrodoriV5ModelBundle.installedBytes(at: $0.url) }
         let next = choices.first { $0.format.rawValue == preferred } ?? choices.first
-        if next != activeModel {
-            stopPlayback()
-            clearCandidate()
-            if let clip = currentClip, let label = activeModel?.label {
-                if let previousClip { try? FileManager.default.removeItem(at: previousClip.url) }
-                // The previous take only needs its WAV for playback, not an
-                // in-memory copy of its samples or the model that made it.
-                previousClip = Preview(label: label, seed: clip.result.seed, url: clip.url)
-            }
-            currentClip = nil
-            status = nil
+        let onlyPDD2 = next?.standalone == true
+        let availableGenerators = Generator.allCases.filter {
+            IrodoriV5Distillation(directory: extensionRoot, generator: $0, decoder: .original).isInstalled
+        }
+        let availableDecoders = Decoder.allCases.filter {
+            IrodoriV5Distillation(directory: extensionRoot, generator: .mf, decoder: $0).isInstalled
+        }
+        if generators != availableGenerators { generators = availableGenerators }
+        if decoders != availableDecoders { decoders = availableDecoders }
+        let selectedGenerator: Generator = onlyPDD2 ? .pdd2 : next?.format == .int8
+            ? generators.first { $0.rawValue == UserDefaults.standard.string(forKey: "trialGenerator") } ?? .mf : .mf
+        let selectedDecoder: Decoder = onlyPDD2 ? .w384 : next?.format == .int8
+            ? decoders.first { $0.rawValue == UserDefaults.standard.string(forKey: "trialDecoder") } ?? .original : .original
+        let graph = onlyPDD2 || IrodoriV5Distillation(directory: extensionRoot, generator: selectedGenerator,
+                                           decoder: selectedDecoder).flexibleDecoder != nil
+        let hasFastText = IrodoriV5Distillation.hasFastText(in: extensionRoot)
+        if hasFastText != fastTextInstalled || next != activeModel || generator != selectedGenerator || decoder != selectedDecoder || graph != hasFlexibleGraph {
+            keepPreviousClip()
+            fastTextInstalled = hasFastText
+            hasFlexibleGraph = graph
             activeModel = next
+            generator = selectedGenerator
+            decoder = selectedDecoder
             resetEngine()
             #if os(iOS)
             for choice in choices {
@@ -185,13 +376,26 @@ final class TrialViewModel: ObservableObject {
             }
             #endif
         }
+        extensionBytes = hasExtensions ? IrodoriV5ModelBundle.installedBytes(at: extensionRoot) : nil
+        #if os(iOS)
+        if hasExtensions {
+            var root = extensionRoot
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? root.setResourceValues(values)
+        }
+        #endif
         ready = next != nil
         modelBytes = ready ? IrodoriV5ModelBundle.installedBytes(at: models) : nil
+        refreshCapacity()
+        refreshDisplay()
+    }
+
+    private func refreshCapacity() {
         let key: Set<URLResourceKey> = [.volumeAvailableCapacityKey]
         let available = (try? store.directory.resourceValues(forKeys: key).volumeAvailableCapacity)
             ?? (try? documents.resourceValues(forKeys: key).volumeAvailableCapacity)
         freeBytes = available.map { UInt64(max(0, $0)) }
-        refreshDisplay()
     }
 
     func downloadModel(_ variant: IrodoriV5ModelVariant) {
@@ -201,7 +405,7 @@ final class TrialViewModel: ObservableObject {
         storageMessage = nil
         let operation = UUID()
         downloadID = operation
-        downloadTask = run("\(variant.label) をダウンロード中…") { [self] in
+        downloadTask = run("\(variant.label) をダウンロード中…", refreshStorage: true) { [self] in
             defer {
                 self.downloading = nil
                 self.downloadID = nil
@@ -209,14 +413,16 @@ final class TrialViewModel: ObservableObject {
                 self.downloadTask = nil
             }
             do {
-                let target = try await self.store.install(variant, from: self.modelSource) { [weak self] progress in
+                let base = self.installations.first { $0.format == .int8 }?.url
+                let target = try await self.store.install(variant, from: self.modelSource, reusing: base) { [weak self] progress in
                     Task { @MainActor in
                         guard let self, self.downloadID == operation,
                               progress.receivedBytes >= (self.downloadProgress?.receivedBytes ?? 0) else { return }
                         self.downloadProgress = progress
                     }
                 }
-                UserDefaults.standard.set(target.variant.rawValue, forKey: "trialWeightFormat")
+                let selected = self.activeModel?.format ?? target.variant
+                UserDefaults.standard.set(selected.rawValue, forKey: "trialWeightFormat")
                 self.storageMessage = "\(variant.label) を取得しました。合成に使えます。"
             } catch is CancellationError {
                 self.storageMessage = "ダウンロードを中止しました。完了済みのファイルは再開時に再利用できます。"
@@ -232,7 +438,7 @@ final class TrialViewModel: ObservableObject {
 
     func removeDownloaded(_ variant: IrodoriV5ModelVariant) {
         guard let copy = downloaded[variant] else { return }
-        _ = run("\(variant.label) を削除中…") {
+        _ = run("\(variant.label) を削除中…", refreshStorage: true) {
             if self.activeModel?.url == copy.directory { await self.engine.unload() }
             try await self.store.remove(variant)
             self.storageMessage = "\(variant.label) のダウンロード版を削除しました。"
@@ -240,7 +446,7 @@ final class TrialViewModel: ObservableObject {
     }
 
     func discardPartial(_ variant: IrodoriV5ModelVariant) {
-        _ = run("一時ファイルを削除中…") {
+        _ = run("一時ファイルを削除中…", refreshStorage: true) {
             try await self.store.discardPartial(variant)
             self.storageMessage = "\(variant.label) の一時ファイルを削除しました。"
         }
@@ -250,6 +456,7 @@ final class TrialViewModel: ObservableObject {
         if preloadID != nil, stageStarted.duration(to: .now) >= .seconds(60) {
             stopPreload(timedOut: true)
         }
+        if !busy { refreshCapacity() }
         currentBytes = IrodoriV5Memory.current()
         if player?.isPlaying == false { playing = nil }
     }
@@ -264,6 +471,7 @@ final class TrialViewModel: ObservableObject {
             alert = AlertMessage(text: error.localizedDescription)
             return
         }
+        cancelDraft()
         stopPlayback()
         status = nil
         warmed = false
@@ -289,6 +497,7 @@ final class TrialViewModel: ObservableObject {
                 self.metrics = value
                 self.measuringPreload = true
                 self.warmed = true
+                self.hasSession = true
                 self.status = String(format: "事前ロード完了（%.1f秒）。別の文章もそのまま合成できます。", value.elapsedMS / 1000)
             case .failure(let error):
                 self.alert = AlertMessage(text: error.localizedDescription)
@@ -306,7 +515,7 @@ final class TrialViewModel: ObservableObject {
         case .style: activity = "話し方を解析中"
         case .text: activity = "本文を解析中"
         case .generation: activity = "音声生成モデルを準備中"
-        case .decoder(let index): activity = "波形復元を準備中（\(index + 1)/4）"
+        case .decoder(let index): activity = decoder != .original ? decoder.rawValue + " を準備中" : "波形復元を準備中（\(index + 1)/4）"
         }
     }
 
@@ -328,7 +537,8 @@ final class TrialViewModel: ObservableObject {
         // Keep the session on normal cancellation so an in-flight Core ML load
         // can be reused. Only abandon the actor when a stage stops responding.
         if timedOut {
-            engine = IrodoriV5Engine(modelDirectory: models, referenceLibrary: library)
+            hasSession = false
+            engine = newEngine()
         }
         status = timedOut
             ? "「\(stage)」で60秒間進まなかったため事前ロードを中止しました。空き容量を確認して再試行してください。"
@@ -336,15 +546,40 @@ final class TrialViewModel: ObservableObject {
     }
 
     func synthesize() {
+        guard !busy else { return }
+        let request: IrodoriV5Request
+        do {
+            request = try makeRequest(text: text, style: style, seed: seed, reference: selectedReference)
+        } catch {
+            cancelDraft()
+            alert = AlertMessage(text: error.localizedDescription)
+            return
+        }
+        let pressed = ProcessInfo.processInfo.systemUptime
+        let prepared = draftMS
+        let pending = latest
+        latest = nil
         run("音声を合成中…") {
-            let request = try self.makeRequest(text: self.text, style: self.style, seed: self.seed, reference: self.selectedReference)
-            let result = try await self.engine.synthesize(request)
+            let result: IrodoriV5Result
+            let matched = pending?.request == request
+            if matched, let pending {
+                // Preserve the original synthesis time even if the samples are ready.
+                result = try await pending.task.value
+            } else {
+                pending?.task.cancel()
+                result = try await self.engine.synthesize(request)
+            }
             let clip = try await self.saveClip(result, style: request.style, previous: self.currentClip?.url)
             self.currentClip = clip
             self.measuringPreload = false
             self.metrics = result.metrics
             self.play(clip.url)
-            self.history.record(rtf: result.metrics.rtf, total: result.metrics.totalRTF)
+            self.lastPlaybackMS = self.playing == clip.url ? (ProcessInfo.processInfo.systemUptime - pressed) * 1000 : nil
+            self.usedDraft = matched
+            self.lastDraftMS = prepared
+            self.hasSession = true
+            self.history.record(rtf: result.metrics.rtf,
+                                total: (result.metrics.elapsedMS + (prepared ?? 0)) / (1000 * result.metrics.audioSeconds))
         }
     }
 
@@ -455,15 +690,16 @@ final class TrialViewModel: ObservableObject {
     }
 
     @discardableResult
-    private func run(_ activity: String, _ action: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
+    private func run(_ activity: String, refreshStorage: Bool = false, _ action: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
         guard !busy else { return nil }
+        cancelDraft()
         self.activity = activity
         status = nil
         stopPlayback()
-        return Task {
+        return Task(priority: .userInitiated) {
             defer {
                 self.activity = nil
-                self.refreshModels()
+                if refreshStorage { self.refreshModels() } else { self.refreshDisplay() }
             }
             do { try await action() }
             catch { self.alert = AlertMessage(text: error.localizedDescription) }

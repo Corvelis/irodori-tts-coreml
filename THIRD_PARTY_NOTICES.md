@@ -59,3 +59,7 @@ Conversion-only dependencies are installed separately. Their licenses include
 [onnx2torch Apache-2.0](https://github.com/ENOT-AutoDL/onnx2torch/blob/main/LICENSE)
 and the respective PyTorch, NumPy, ONNX and Transformers licenses. Those tools
 are not redistributed as vendored code or environments in this repository.
+
+## DeNA PDD2
+
+[PDD2](LICENSES/DeNA-PDD2.txt) carries the MIT notice. The [distilled decoder](LICENSES/DeNA-Decoder.txt) includes MIT and Apache-2.0 terms for inherited components. See the [standalone package notices](LICENSES/PDD2-NOTICE.txt), [revisions](LICENSES/PDD2-provenance.json) and [optional local extensions](LICENSES/DeNA-NOTICE.txt).

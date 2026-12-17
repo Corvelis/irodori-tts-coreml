@@ -1,0 +1,24 @@
+Irodori TTS v5 Small PDD2 · Community Core ML port
+
+This standalone model includes DeNA's two-step distilled Japanese TTS
+generator and w384 48 kHz decoder. The conversion adds weight compression
+on selected layers, separate timing and conditioning assets, masked
+polyphase convolution and multiple input sizes with shared weights.
+Upstream model revisions and conversions are recorded in provenance.json.
+The conversion also incorporates tokenizer, embedding and duration assets
+from the Small MF conversion, and the Japanese Semantic-DACVAE reference
+encoder based on the v4.1 conversion from raratu/Onsei-iOS-Models.
+Small MF is not required at runtime.
+
+Irodori-TTS and the Japanese Semantic-DACVAE adaptation
+Copyright (c) 2026 Aratako. See LICENSES/MIT.txt and the original terms
+in LICENSES/DeNA-PDD2.txt and LICENSES/DeNA-Decoder.txt.
+ModernBERT Japanese, Copyright (c) 2025 SB Intuitions.
+See LICENSES/ModernBERT-MIT.txt.
+Meta DACVAE, Copyright (c) Meta Platforms, Inc. and affiliates.
+See LICENSES/Apache-2.0.txt.
+Descript Audio Codec, Copyright (c) 2023-present, Descript.
+See LICENSES/Descript-MIT.txt.
+
+Use only voices for which you have explicit permission.
+Do not impersonate people without consent, mislead listeners or spread misinformation.

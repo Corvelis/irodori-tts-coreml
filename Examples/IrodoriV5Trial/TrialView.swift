@@ -70,8 +70,14 @@ struct TrialView: View {
         .onReceive(ticker) { _ in
             if model.ready { model.refreshDisplay() } else { model.refreshModels() }
         }
+        .onChange(of: model.text) { _, _ in model.inputChanged() }
+        .onChange(of: model.seed) { _, _ in
+            if model.autoRender { model.inputChanged() }
+        }
+        .onChange(of: model.style) { _, _ in model.inputChanged() }
+        .onChange(of: model.selectedReference?.id) { _, _ in model.inputChanged() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.refreshModels() }
+            if phase == .active { model.refreshModels() } else { model.cancelDraft() }
         }
     }
 
@@ -92,6 +98,9 @@ struct TrialView: View {
                     .pickerStyle(.segmented)
                     .disabled(model.busy)
                     .accessibilityHint("切り替えると事前ロードと計測結果がリセットされます。直前の音声は再生できます。")
+                }
+                if model.standalone || (model.activeModel?.format == .int8 && model.hasExtensions) {
+                    DisclosureGroup("詳細設定") { comparisonControls }
                 }
                 section {
                     TrialTagEditor(title: "読み上げる文章", text: $model.text, background: editor)
@@ -122,7 +131,7 @@ struct TrialView: View {
                     }
                     .buttonStyle(.bordered)
                     Button(action: model.synthesize) {
-                        Label("合成", systemImage: "waveform")
+                        Label(model.renderReady ? "再生する" : "合成", systemImage: model.renderReady ? "play.fill" : "waveform")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -146,7 +155,8 @@ struct TrialView: View {
                     .disabled(model.busy)
                 }
                 if let metrics = model.metrics {
-                    MetricsCard(metrics: metrics, preload: model.measuringPreload)
+                    MetricsCard(metrics: metrics, steps: model.generator.steps, preload: model.measuringPreload,
+                                playbackMS: model.lastPlaybackMS, draftMS: model.lastDraftMS, usedDraft: model.usedDraft)
                 }
                 if let synthesis = model.history.synthesis, let total = model.history.includingLoad {
                     section {
@@ -159,15 +169,15 @@ struct TrialView: View {
                         Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
                             GridRow {
                                 Text("RTF").gridColumnAlignment(.leading)
-                                Text("0.05未満")
+                                Text("0.02以下")
                                 Text("中央値")
                                 Text("P95")
                             }.foregroundStyle(.secondary)
                             historyRow("合成", synthesis)
-                            historyRow("ロード込", total)
+                            historyRow("準備込", total)
                         }
                         .font(.footnote.monospacedDigit())
-                        Text("最大50回。事前ロード・参照候補の作成・保存・再生を除きます。P95は遅い側の目安で、20回未満では最大値です。")
+                        Text("準備込は本文の先読み・追加ロードを含みます。直近50回まで。事前ロード・参照候補の作成・保存・再生は除きます。P95は遅い側の目安で、20回未満では最大値です。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -186,14 +196,86 @@ struct TrialView: View {
         .navigationTitle("Irodori V5")
     }
 
+    private var comparisonControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !model.standalone {
+                Text("音声生成 · MF / DeNA PDD（ステップ数）").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Picker("音声生成", selection: Binding(get: { model.generator }, set: {
+                    model.choose(generator: $0, decoder: model.decoder)
+                })) {
+                    ForEach(model.generators, id: \.self) { item in
+                        Text(item == .mf ? "MF 4" : "PDD \(item.steps)").tag(item)
+                    }
+                }
+                Text("デコーダー · 48 kHz").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Picker("デコーダー", selection: Binding(get: { model.decoder }, set: {
+                    model.choose(generator: model.generator, decoder: $0)
+                })) {
+                    ForEach(model.decoders, id: \.self) { item in
+                        Text(item == .original ? "標準" : item.rawValue).tag(item)
+                    }
+                }
+                if model.canAccelerate {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("高速モード").font(.subheadline.weight(.medium))
+                            Text("事前ロードは初めに1回。入力が止まると本文を先読みします。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("高速モード", isOn: Binding(get: { model.accelerated }, set: { model.setAccelerated($0) }))
+                            .toggleStyle(.switch)
+                    }
+                    if model.canUseFastText {
+                        Toggle(isOn: Binding(get: { model.fastText }, set: { model.setFastText($0) })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("最速モード（実験版）").font(.subheadline.weight(.medium))
+                                Text("本文もANEで処理します。メモリ使用量が増え、読み方や声に差が出ることがあります。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                    }
+                }
+            }
+            if model.usingFastText {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("省メモリ").font(.subheadline.weight(.medium))
+                        Text("常駐モデルを減らします。短い文では合成に少し時間がかかる場合があります。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("省メモリ", isOn: Binding(get: { model.compactMemory }, set: model.setCompactMemory))
+                        .toggleStyle(.switch)
+                }
+            }
+            if model.standalone || (model.canAccelerate && model.accelerated) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("先行合成").font(.subheadline.weight(.medium))
+                        Text("80文字まで。入力が0.35秒止まると合成し、タップで再生します。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("先行合成", isOn: Binding(get: { model.autoRender }, set: { model.setAutoRender($0) }))
+                        .toggleStyle(.switch)
+                }
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .disabled(model.busy)
+    }
+
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(model.activeModel.map { "Small MF · \($0.label)" } ?? "Small MF").font(.headline)
+                Text(model.configurationLabel).font(.headline)
                 Text(model.ready ? (model.warmed ? "モデルを事前ロード済み" : "端末内モデルを利用できます") : "モデル未配置")
                     .font(.footnote).foregroundStyle(.secondary)
                 if let bytes = model.modelBytes {
-                    Text("選択中 \(memoryLabel(bytes))  ·  空き \(memoryLabel(model.freeBytes))")
+                    Text("\(model.standalone ? "単体モデル" : "基本モデル") \(memoryLabel(bytes))  ·  空き \(memoryLabel(model.freeBytes))")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
@@ -217,7 +299,9 @@ struct TrialView: View {
                     Spacer(minLength: 0)
                     Button("中止") { model.stopPreload() }.buttonStyle(.bordered)
                 }
-                Text("最初の区間を使って準備します。初回は数十秒かかることがあります。")
+                Text(model.standalone || (model.canAccelerate && model.accelerated)
+                     ? "短文から長文までまとめて準備します。初回は数十秒かかることがあります。"
+                     : "最初の区間を使って準備します。初回は数十秒かかることがあります。")
                     .font(.caption).foregroundStyle(.secondary)
             }.font(.subheadline)
         } else if let activity = model.activity {
@@ -226,13 +310,8 @@ struct TrialView: View {
         } else if let status = model.status {
             Text(status).font(.footnote).foregroundStyle(.secondary)
         } else if !model.ready {
-            #if os(iOS)
-            Text("ファイルアプリの「このiPhone内」→「Irodori V5」に、Models-INT8 または Models フォルダを配置してください。")
+            Text("「モデル」タブから PDD2 をダウンロードすると合成できます。")
                 .font(.footnote).foregroundStyle(.secondary)
-            #else
-            Text("アプリと同じ場所に Models-INT8 または Models フォルダを配置してください。")
-                .font(.footnote).foregroundStyle(.secondary)
-            #endif
         }
     }
 
@@ -341,7 +420,7 @@ private struct ReferenceBuilder: View {
                             model.saveAsReference(clip, title: title) { dismiss() }
                         }
                     }
-                    MetricsCard(metrics: clip.result.metrics)
+                    MetricsCard(metrics: clip.result.metrics, steps: model.generator.steps)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -420,7 +499,13 @@ private func historyRow(_ title: String, _ summary: SynthesisHistory.Summary) ->
 
 private struct MetricsCard: View {
     let metrics: IrodoriV5Metrics
+    let steps: Int
     var preload = false
+    var playbackMS: Double? = nil
+    var draftMS: Double? = nil
+    var usedDraft = false
+    private var combinedMS: Double { metrics.elapsedMS + (preload ? 0 : (draftMS ?? 0)) }
+    private var combinedRTF: Double { combinedMS / (1000 * metrics.audioSeconds) }
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -440,22 +525,44 @@ private struct MetricsCard: View {
             .foregroundStyle(colorScheme == .dark ? lightIndigo : indigo)
             Text(String(format: "合成 %.0f ms  ·  音声 %.2f 秒", metrics.synthesisMS, metrics.audioSeconds))
                 .font(.subheadline.monospacedDigit())
+            if !preload, let playbackMS {
+                if usedDraft {
+                    Text("先行合成の処理時間を使ってRTFを計算しています。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Text(String(format: "タップから再生要求まで %.0f ms", playbackMS))
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+            }
             Text("合成前 \(memoryLabel(metrics.memory.startBytes))  ·  完了時 \(memoryLabel(metrics.memory.endBytes))")
                 .font(.footnote).foregroundStyle(.secondary)
             DisclosureGroup("処理の内訳") {
                 VStack(alignment: .leading, spacing: 6) {
-                    if metrics.loadMS >= 1 {
+                    HStack {
+                        Text(preload ? "ロード込み RTF" : "準備・ロード込み RTF")
+                        Spacer()
+                        Text(combinedRTF, format: .number.precision(.fractionLength(4))).monospacedDigit()
+                    }
+                    .fontWeight(.semibold)
+                    metric("合計処理時間", combinedMS)
+                    if !preload, let draftMS {
+                        metric("入力中の準備", draftMS)
                         metric("ロード込みの処理時間", metrics.elapsedMS)
-                        Text(String(format: "ロード込み RTF %.4f", metrics.totalRTF)).monospacedDigit()
+                        HStack {
+                            Text("ロード込み RTF")
+                            Spacer()
+                            Text(metrics.totalRTF, format: .number.precision(.fractionLength(4))).monospacedDigit()
+                        }
                     }
                     metric("追加のモデルロード", metrics.loadMS)
+                    Divider()
                     metric("参照音声の準備", metrics.referenceMS)
-                    metric("本文・話し方・長さ予測", metrics.textMS + metrics.styleMS + metrics.durationMS)
-                    metric("DiT 4ステップ", metrics.ditMS)
+                    metric("本文・話し方", metrics.textMS + metrics.styleMS)
+                    metric("発話長の予測", metrics.durationMS)
+                    metric("DiT \(steps)ステップ", metrics.ditMS)
                     if let units = metrics.ditComputeUnits {
                         Text("DiT の実行設定　\(units)").font(.footnote).foregroundStyle(.secondary)
                     }
-                    metric("音声デコード", metrics.decoderMS)
+                    metric(metrics.flexibleDecoderUsed == true ? "音声デコード · GPU" : "音声デコード", metrics.decoderMS)
                     Text("\(metrics.segments) 区間  ·  最長 \(metrics.longestTextTokens) トークン")
                         .monospacedDigit()
                     Text("RAMはアプリプロセスの計測値。ピークは20 ms間隔で記録。")
