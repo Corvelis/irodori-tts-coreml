@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import IrodoriModelFiles
 
@@ -7,9 +6,6 @@ public struct IrodoriV5ModelSource: Sendable {
 
     public static let preview = try! Self(
         huggingFaceRepository: "AILogDev/Irodori-TTS-v5-Small-MF-CoreML", revision: "v0.1.0")
-
-    public static let pdd2 = try! Self(
-        huggingFaceRepository: "AILogDev/Irodori-TTS-v5-Small-PDD-CoreML", revision: "v0.1.0")
 
     /// Use a release tag or a commit SHA to keep the model and its manifest together.
     public init(huggingFaceRepository: String, revision: String) throws {
@@ -40,9 +36,6 @@ public struct IrodoriV5DownloadProgress: Sendable {
     public let receivedBytes: UInt64
     public let totalBytes: UInt64
     public let file: String
-    /// Bytes satisfied by verified local files before this transfer.
-    public let localBytes: UInt64
-    public var transferBytes: UInt64 { totalBytes - localBytes }
 
     public var fraction: Double { totalBytes == 0 ? 0 : Double(receivedBytes) / Double(totalBytes) }
 }
@@ -90,18 +83,9 @@ struct V5DistributionManifest: Decodable {
     let files: [File]
     let links: [Link]
 
-    static let standaloneIndexSHA256 = "a7993e8a991585000e3e5656ee313dd0bca2cd50538c3b16a8f17237c09e5b6a"
-    static let standaloneBytes: UInt64 = 1458689467
-
     static func read(_ data: Data, variant: IrodoriV5ModelVariant) throws -> Self {
-        let standalone = variant == .pdd2
-        if standalone {
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            guard hash == standaloneIndexSHA256 else { throw IrodoriV5DownloadError.invalidManifest }
-        }
         guard let value = try? JSONDecoder().decode(Self.self, from: data),
-              value.format == (standalone ? "irodori-v5-pdd-standalone-v1" : "irodori-v5-coreml-distribution-v1"),
-              !standalone || value.bundleVersion == "v0.1.0",
+              value.format == "irodori-v5-coreml-distribution-v1",
               value.variant == variant, !value.bundleVersion.isEmpty else {
             throw IrodoriV5DownloadError.invalidManifest
         }
@@ -123,7 +107,7 @@ struct V5DistributionManifest: Decodable {
                   }) else { throw IrodoriV5DownloadError.invalidManifest }
         }
         let supplied = Set(allPaths)
-        for role in (standalone ? TrialModelManifest.standaloneFiles : TrialModelManifest.requiredFiles) {
+        for role in TrialModelManifest.requiredFiles {
             if role.hasSuffix(".mlmodelc") {
                 guard supplied.contains(role + "/coremldata.bin"),
                       supplied.contains(role + "/model.mil"),
@@ -132,8 +116,7 @@ struct V5DistributionManifest: Decodable {
                 guard supplied.contains(role) else { throw IrodoriV5DownloadError.invalidManifest }
             }
         }
-        let bytes = try Self.size(of: value.files)
-        guard !standalone || bytes == standaloneBytes else { throw IrodoriV5DownloadError.invalidManifest }
+        _ = try Self.size(of: value.files)
         return value
     }
 

@@ -1,13 +1,5 @@
 # 配布内容と互換性
 
-## Irodori TTS v5（v0.4.0）
-
-- [日本語](V5.md) · [English](V5.en.md) · [PDD2の構成](PDD2-local.md)
-- サンプルとSwift PackageでPDD2単体に対応しました。配布するソースは `irodori-tts-coreml-source-0.4.0.zip` です。モデルや署名済みアプリは含みません。
-- PDD2とSmall MFは別の配布先で、それぞれモデル版 `v0.1.0` を使います。PDD2の配布一覧はSDK内のSHA-256で検証します。
-- モデル種別に `.pdd2` が加わりました。アプリで列挙型を網羅するswitchを使う場合は分岐を追加してください。
-- 配布データの動作検証は `python3 Scripts/test_pdd2_download.py <PDD2のpdd2フォルダ> <Small-MFのint8フォルダ>` で実行できます。両方の配布一覧とファイルをローカルに用意してください。テスト用の保存先は終了時に削除されます。
-
 ## Irodori TTS v5 Small MF（v0.3.1）
 
 [GitHub Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.1) · [日本語ガイド](V5.md) · [English guide](V5.en.md)

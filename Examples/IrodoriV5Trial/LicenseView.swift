@@ -34,18 +34,6 @@ private struct LicenseView: View {
                     document("Descript Audio Codec", "LICENSES/Descript-MIT.txt", "MIT")
                     document("変換元のバージョンと設定", "V5/provenance.json")
                 }
-                Section("DeNA · PDD2 と追加モデル") {
-                    document("PDD2 単体版の出典", "LICENSES/PDD2-NOTICE.txt")
-                    document("PDD2 単体版の変換情報", "LICENSES/PDD2-provenance.json")
-                    Text("PDD の重みは INT8、48 kHz の蒸留デコーダーは FP16 に変換しています。")
-                    document("DeNA版の出典と変換内容", "LICENSES/DeNA-NOTICE.txt")
-                    document("PDD 2ステップ", "LICENSES/DeNA-PDD2.txt", "MIT")
-                    document("PDD 4ステップ", "LICENSES/DeNA-PDD4.txt", "MIT")
-                    document("蒸留デコーダー", "LICENSES/DeNA-Decoder.txt", "MIT / Apache 2.0")
-                    Link("PDD 2ステップ", destination: URL(string: "https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-2step")!)
-                    Link("PDD 4ステップ", destination: URL(string: "https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step")!)
-                    Link("蒸留デコーダー", destination: URL(string: "https://huggingface.co/dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder")!)
-                }
                 Section("サンプルアプリと Swift SDK") {
                     document("アプリと SDK のライセンス", "LICENSE", "Apache 2.0")
                     document("著作権表示と変更内容", "NOTICE")

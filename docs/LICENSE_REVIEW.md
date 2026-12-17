@@ -42,7 +42,3 @@ v5のモデル単体や独自アプリを配布する場合は、配布対象に
 ## 変換ツールの依存パッケージ
 
 変換時の依存には [coremltools（BSD-3-Clause）](https://github.com/apple/coremltools/blob/main/LICENSE.txt)、[onnx2torch（Apache-2.0）](https://github.com/ENOT-AutoDL/onnx2torch/blob/main/LICENSE)、PyTorch、NumPy、ONNX、Transformers等を使います。それぞれのライセンスに従って別途インストールしてください。Python環境・依存パッケージ・Apple SDKはソース配布に同梱していません。
-
-## DeNA PDD2
-
-[PDD2の利用条件](../LICENSES/DeNA-PDD2.txt)はMITです。[蒸留デコーダー](../LICENSES/DeNA-Decoder.txt)はMITと元のDACVAEに由来するApache-2.0の条文を含みます。[変換内容と帰属](../LICENSES/PDD2-NOTICE.txt)と[リビジョン](../LICENSES/PDD2-provenance.json)を参照してください。
