@@ -17,11 +17,3 @@ jobs:
         run: xcodebuild -project Examples/IrodoriSamples.xcodeproj -scheme IrodoriMac -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
       - name: iOS sample
         run: xcodebuild -project Examples/IrodoriSamples.xcodeproj -scheme IrodoriiOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-      - name: v5 sample and offline notices
-        run: |
-          for platform in macOS iOS; do
-            xcodebuild -project Examples/IrodoriV5Trial.xcodeproj -scheme IrodoriV5Trial \
-              -configuration Release -destination "generic/platform=$platform" \
-              -derivedDataPath "$RUNNER_TEMP/v5-$platform" CODE_SIGNING_ALLOWED=NO build
-            python3 Scripts/check_v5_licenses.py "$RUNNER_TEMP/v5-$platform"/Build/Products/Release*/IrodoriV5Trial.app
-          done

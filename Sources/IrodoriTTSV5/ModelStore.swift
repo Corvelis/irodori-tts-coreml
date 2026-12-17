@@ -57,8 +57,7 @@ public actor IrodoriV5ModelStore {
 
     /// Downloads and verifies each file. A retry reuses completed files from the same release.
     @discardableResult
-    public func install(_ variant: IrodoriV5ModelVariant, from source: IrodoriV5ModelSource? = nil,
-                        reusing localINT8: URL? = nil,
+    public func install(_ variant: IrodoriV5ModelVariant, from source: IrodoriV5ModelSource = .preview,
                         progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void = { _ in }) async throws -> IrodoriV5InstalledModel {
         guard !installing else { throw IrodoriV5DownloadError.busy }
         let lock = try lockStore()
@@ -69,8 +68,7 @@ public actor IrodoriV5ModelStore {
         let destination = try ModelFiles.safeURL(variant.localFolder, under: directory)
         guard !files.fileExists(atPath: destination.path) else { throw IrodoriV5DownloadError.occupied }
 
-        let resolved = source ?? (variant == .pdd2 ? .pdd2 : .preview)
-        let remote = resolved.resolveRoot.appendingPathComponent(variant.rawValue, isDirectory: true)
+        let remote = source.resolveRoot.appendingPathComponent(variant.rawValue, isDirectory: true)
         let indexURL = remote.appendingPathComponent("distribution.json")
         let (index, response) = try await session.data(from: indexURL)
         try Self.requireOK(response)
@@ -93,16 +91,6 @@ public actor IrodoriV5ModelStore {
         try backupExcluded.setResourceValues(values)
         #endif
 
-        // Only consider the caller's explicit MF folder or the managed INT8 installation.
-        // The pinned PDD2 index determines the permitted paths, sizes and hashes.
-        var reusable: URL?
-        if variant == .pdd2 {
-            if let localINT8, (try? IrodoriV5ModelBundle.variant(at: localINT8)) == .int8 {
-                reusable = localINT8
-            } else {
-                reusable = installed(.int8)?.directory
-            }
-        }
         var pending = [V5DistributionManifest.File]()
         var complete: UInt64 = 0
         for entry in manifest.files {
@@ -116,10 +104,6 @@ public actor IrodoriV5ModelStore {
                 try Task.checkCancellation()
                 try files.removeItem(at: path)
             }
-            if let reusable, try linkIfIdentical(entry, from: reusable, to: path) {
-                complete += entry.bytes
-                continue
-            }
             pending.append(entry)
         }
         if let volumeBytes = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity {
@@ -128,18 +112,15 @@ public actor IrodoriV5ModelStore {
                 throw IrodoriV5DownloadError.insufficientSpace(required: total - complete, available: available)
             }
         }
-        let localBytes = complete
-        progress(.init(receivedBytes: complete, totalBytes: total, file: "", localBytes: localBytes))
         for entry in pending {
             try Task.checkCancellation()
             let path = try ModelFiles.safeURL(entry.path, under: folder)
             try files.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try await download(entry, from: remote, to: path, completed: complete, total: total, localBytes: localBytes, progress: progress)
+            try await download(entry, from: remote, to: path, completed: complete, total: total, progress: progress)
             complete += entry.bytes
         }
         try Task.checkCancellation()
         for link in manifest.links {
-            try Task.checkCancellation()
             let source = try ModelFiles.safeURL(link.source, under: folder)
             let path = try ModelFiles.safeURL(link.path, under: folder)
             if files.fileExists(atPath: path.path) { try files.removeItem(at: path) }
@@ -149,7 +130,6 @@ public actor IrodoriV5ModelStore {
         guard try IrodoriV5ModelBundle.variant(at: folder) == variant else {
             throw IrodoriV5DownloadError.invalidManifest
         }
-        try Task.checkCancellation()
         let receipt = Receipt(variant: variant, bundleVersion: manifest.bundleVersion, downloadBytes: total)
         try JSONEncoder().encode(receipt).write(to: folder.appendingPathComponent(".irodori-install.json"), options: .atomic)
         // Moving within the store publishes the complete bundle in one step.
@@ -216,37 +196,20 @@ public actor IrodoriV5ModelStore {
         return try ModelFiles.checksum(file, checkingCancellation: true) == entry.sha256
     }
 
-    /// Never write through a shared file. Invalid partials are unlinked before retry.
-    /// If sharing is unavailable (for example across volumes), download this file instead.
-    private func linkIfIdentical(_ entry: V5DistributionManifest.File, from root: URL, to path: URL) throws -> Bool {
-        guard let source = try? ModelFiles.safeURL(entry.path, under: root),
-              files.fileExists(atPath: source.path) else { return false }
-        do {
-            guard try verified(source, entry: entry) else { return false }
-            try Task.checkCancellation()
-            try files.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try files.linkItem(at: source, to: path)
-            return true
-        } catch {
-            try Task.checkCancellation()
-            return false
-        }
-    }
-
     private func download(_ entry: V5DistributionManifest.File, from base: URL, to path: URL,
-                          completed: UInt64, total: UInt64, localBytes: UInt64,
+                          completed: UInt64, total: UInt64,
                           progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void) async throws {
         let delegate = FileDownloadProgress { received in
-            progress(.init(receivedBytes: completed + min(received, entry.bytes), totalBytes: total, file: entry.path, localBytes: localBytes))
+            progress(.init(receivedBytes: completed + min(received, entry.bytes), totalBytes: total, file: entry.path))
         }
-        progress(.init(receivedBytes: completed, totalBytes: total, file: entry.path, localBytes: localBytes))
+        progress(.init(receivedBytes: completed, totalBytes: total, file: entry.path))
         let (temporary, response) = try await session.download(from: base.appendingPathComponent(entry.path), delegate: delegate)
         defer { try? files.removeItem(at: temporary) }
         try Self.requireOK(response)
         try Task.checkCancellation()
         guard try verified(temporary, entry: entry) else { throw IrodoriV5DownloadError.corruptFile(entry.path) }
         try files.moveItem(at: temporary, to: path)
-        progress(.init(receivedBytes: completed + entry.bytes, totalBytes: total, file: entry.path, localBytes: localBytes))
+        progress(.init(receivedBytes: completed + entry.bytes, totalBytes: total, file: entry.path))
     }
 }
 
