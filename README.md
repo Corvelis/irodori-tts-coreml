@@ -81,11 +81,19 @@ v0.4.1の公開後は、Xcodeの **File → Add Package Dependencies…** で `h
 
 ## ライセンス
 
-このプロジェクトはコミュニティによるCore ML移植です。SDKとサンプルの新規部分はApache-2.0です。他の人の声を再現するには本人の明示的な同意が必要です。無断のなりすましや、人を欺く目的での利用、誤情報の拡散は禁止です。
+このプロジェクトはコミュニティによるCore ML移植です。SDKとサンプルの新規部分はApache-2.0です。
+
+| モデル | 提供元 | ライセンス |
+|---|---|---|
+| [Irodori TTS v5 Small MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) | Aratako | MIT |
+| [Irodori TTS v5 Small PDD2](https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-2step) | DeNA | MIT |
+| [蒸留デコーダー（w384・48 kHz）](https://huggingface.co/dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder) | DeNA | MIT / Apache-2.0 |
+
+他の人の声を再現するには本人の明示的な同意が必要です。無断のなりすましや、人を欺く目的での利用、誤情報の拡散は禁止です。
 
 **モデル** または **参照音声** タブから **利用条件とライセンス** を開くと、モデルの取得前でもオフラインで条文を読めます。
 
-[部品ごとの条件](docs/LICENSE_REVIEW.md) · [コードのライセンス](LICENSE) · [モデルのライセンスと出典](Distribution/V5/NOTICE) · [元モデルの利用条件](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF)
+[部品ごとの条件](docs/LICENSE_REVIEW.md) · [コードのライセンス](LICENSE) · [第三者の権利表示](THIRD_PARTY_NOTICES.md)
 
 ## v4.1を使う方へ
 
