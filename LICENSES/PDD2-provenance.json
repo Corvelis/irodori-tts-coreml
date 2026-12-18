@@ -1,0 +1,53 @@
+{
+  "changes": [
+    "Standalone Core ML conversion for 2-step synthesis at 48000 Hz",
+    "INT8 weight compression on selected components, separate step tables and precomputed embeddings",
+    "Text and duration graphs for accelerated inference, FP16 w384 and masked polyphase GPU decoder graphs",
+    "Shared weight files reconstructed locally across input sizes"
+  ],
+  "sharedAssets": {
+    "artifacts": [
+      "tokenizer",
+      "text and style embeddings",
+      "duration predictor weights",
+      "reference encoder"
+    ],
+    "code": {
+      "repository": "https://github.com/Aratako/Irodori-TTS",
+      "revision": "8761685dfca6fa5fd56a4f1db0316f8254a4ee6a"
+    },
+    "codec": {
+      "id": "Aratako/Semantic-DACVAE-Japanese-32dim",
+      "revision": "47376ee24834d7a05a48ebabfe3cde29b3c5e214",
+      "v41Provenance": "https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/Distribution/provenance.json"
+    },
+    "model": {
+      "id": "Aratako/Irodori-TTS-v5-Small-MF",
+      "revision": "add78d8687cf8b99808ca79adf2212e1c3ee2aa6"
+    }
+  },
+  "upstream": [
+    {
+      "files": [
+        {
+          "bytes": 4748132794,
+          "path": "model.safetensors",
+          "sha256": "d4743f3fd21c94ac15458dd920a7ba5c62a19f872676c2a886f3f2539fcb05e7"
+        }
+      ],
+      "repository": "dena-ai/Irodori-TTS-v5-Small-PDD-2step",
+      "revision": "13233a00063cfd5fd7b8252fcc9a489771fba70e"
+    },
+    {
+      "files": [
+        {
+          "bytes": 24743524,
+          "path": "w384-48k/model.safetensors",
+          "sha256": "34bd29b01a67569952a1726b25d77bdc1575dd5c235c22763074f935f316d912"
+        }
+      ],
+      "repository": "dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder",
+      "revision": "6f0939ff6f9b87319d0d813390e1b08f8cdf64b1"
+    }
+  ]
+}

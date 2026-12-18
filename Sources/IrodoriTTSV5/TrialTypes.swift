@@ -9,14 +9,14 @@ public enum IrodoriV5Error: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .missingModels: return "v5 Small MF のモデルを準備してください。"
+        case .missingModels: return "PDD2 または Small MF のモデル一式を用意してください。"
         case let .input(message), let .model(message): return message
         case let .durationLimit(frames): return "1回の合成は約\(Double(frames) / 25)秒までです。文章を短くしてください。"
         }
     }
 }
 
-public struct IrodoriV5Request: Sendable {
+public struct IrodoriV5Request: Sendable, Equatable {
     public let text: String
     public let style: String
     public let seed: UInt32
@@ -54,6 +54,7 @@ public struct IrodoriV5Metrics: Codable, Sendable {
     public let longestTextTokens: Int
     public let latentFrames: Int
     public let ditComputeUnits: String?
+    public var flexibleDecoderUsed: Bool? = nil
 
     public var rtf: Double { synthesisMS / 1_000 / audioSeconds }
     public var elapsedMS: Double { synthesisMS + loadMS }
@@ -117,6 +118,7 @@ final class MemorySampler: @unchecked Sendable {
 
 func monotonicMS() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
 
+/// Small MF precisions. Keep this two-case type stable for existing Swift clients.
 public enum IrodoriV5ModelVariant: String, CaseIterable, Codable, Sendable {
     case int8, fp16
 
@@ -124,9 +126,41 @@ public enum IrodoriV5ModelVariant: String, CaseIterable, Codable, Sendable {
     public var localFolder: String { self == .int8 ? "Models-INT8" : "Models" }
 }
 
+/// Model packs have separate storage identities even when their weight precision is the same.
+/// Raw values also identify existing receipts, preferences and partial downloads.
+public enum IrodoriV5ModelKind: String, CaseIterable, Codable, Sendable {
+    case pdd2
+    case mfInt8 = "int8"
+    case mfFP16 = "fp16"
+
+    public init(_ variant: IrodoriV5ModelVariant) {
+        switch variant {
+        case .int8: self = .mfInt8
+        case .fp16: self = .mfFP16
+        }
+    }
+
+    public var label: String { rawValue.uppercased() }
+    public var localFolder: String {
+        switch self {
+        case .pdd2: return "Models-PDD2"
+        case .mfInt8: return IrodoriV5ModelVariant.int8.localFolder
+        case .mfFP16: return IrodoriV5ModelVariant.fp16.localFolder
+        }
+    }
+}
+
 public enum IrodoriV5ModelBundle {
+    public static func kind(at directory: URL) throws -> IrodoriV5ModelKind {
+        if IrodoriV5Distillation.standalonePDD2(at: directory) != nil { return .pdd2 }
+        return try IrodoriV5ModelKind(variant(at: directory))
+    }
+
+    /// Detect a Small MF model. Do not treat a standalone PDD2 pack as Small MF INT8.
     public static func variant(at directory: URL) throws -> IrodoriV5ModelVariant {
-        try TrialModelManifest.load(from: directory).weightFormat ?? .fp16
+        let manifest = try TrialModelManifest.load(from: directory)
+        guard manifest.pddSteps == nil else { throw IrodoriV5Error.missingModels }
+        return manifest.weightFormat ?? .fp16
     }
 
     public static func installedBytes(at root: URL) -> UInt64 {
@@ -159,6 +193,7 @@ struct TrialModelManifest: Decodable, Sendable {
     let textTokenCapacity: Int?
     let weightFormat: WeightFormat?
     let sharedDiTSHA256: String?
+    let pddSteps: Int?
 
     var isINT8: Bool { weightFormat == .int8 }
 
@@ -172,8 +207,21 @@ struct TrialModelManifest: Decodable, Sendable {
         "decoder_stage_3_2d_fixed_w3360.mlmodelc",
     ]
 
-    static func load(from root: URL, definition: URL? = nil) throws -> TrialModelManifest {
-        guard requiredFiles.allSatisfy({ FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }) else {
+    static let standaloneFiles = [
+        "manifest.json", "tokenizer.json", "text-embeddings.f2", "style-embeddings.f2", "step-tables.f2",
+        "text-speed.mlmodelc", "duration-speed.mlmodelc", "duration-weights.f32",
+        "style-condition.mlmodelc", "speaker-condition.mlmodelc", "dacvae_encode_stats.mlmodelc",
+        "dit.mlmodelc/weights/weight.bin", "dit-f128k256.mlmodelc/coremldata.bin",
+        "dit-f256k256.mlmodelc/coremldata.bin", "wave384.mlmodelc", "exact384.mlmodelc/coremldata.bin",
+        "exact384.mlmodelc/model.mil", "PhasePads/pad384f48.mlmodelc/weights/weight.bin"
+    ] + [32, 48, 56, 64, 80, 120].flatMap { size in
+        ["coremldata.bin", "model.mil"].map { "PhasePads/pad384f\(size).mlmodelc/\($0)" }
+    }
+
+    static func load(from root: URL, definition: URL? = nil,
+                     standalonePDD2: Bool = false) throws -> TrialModelManifest {
+        let files = standalonePDD2 ? standaloneFiles : requiredFiles
+        guard files.allSatisfy({ FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }) else {
             throw IrodoriV5Error.missingModels
         }
         let url = definition ?? root.appendingPathComponent("manifest.json")
@@ -193,7 +241,7 @@ struct TrialModelManifest: Decodable, Sendable {
                   ], [13, 24, 28].allSatisfy(manifest.stage1Widths.contains) else {
                 throw IrodoriV5Error.model("INT8モデルの構成を確認してください。")
             }
-            let containers = requiredFiles.filter { $0.hasSuffix(".mlmodelc") } + ["dit.mlmodelc"]
+            let containers = files.filter { $0.hasSuffix(".mlmodelc") } + ["dit.mlmodelc"]
             for name in containers {
                 let directory = root.appendingPathComponent(name)
                 for file in ["coremldata.bin", "model.mil", "weights/weight.bin"] {

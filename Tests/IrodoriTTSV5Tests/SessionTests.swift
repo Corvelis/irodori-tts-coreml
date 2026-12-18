@@ -2,6 +2,35 @@ import XCTest
 import IrodoriTTSV5
 
 final class SessionTests: XCTestCase {
+    func testChangingDraftKeepsBothDiTPlansAndRespectsSeed() async throws {
+        guard #available(macOS 15, iOS 18, *),
+              let path = ProcessInfo.processInfo.environment["IRODORI_V5_TEST_MODELS"] else {
+            throw XCTSkip("Provide a local INT8 and PDD2 installation")
+        }
+        let root = URL(fileURLWithPath: path)
+        let config = IrodoriV5Distillation(directory: root.deletingLastPathComponent().appendingPathComponent("DeNA"),
+                                           generator: .pdd2, decoder: .w384, accelerated: true)
+        guard config.isInstalled, config.flexibleDecoder != nil else { throw XCTSkip("Missing w384 extension") }
+        let engine = IrodoriV5Engine(modelDirectory: root, distillation: config)
+        let medium = IrodoriV5Request(text: "今日はいい天気なので、近くの公園まで散歩に行きましょう。")
+        let short = IrodoriV5Request(text: "今日はいい天気です。")
+        _ = try await engine.preloadFirstSegment(medium) { _ in }
+        let initial = try await engine.synthesize(short)
+        XCTAssertEqual(initial.metrics.loadMS, 0)
+        XCTAssertEqual(initial.metrics.flexibleDecoderUsed, true)
+        try await engine.prepareInput(medium)
+        let normal = try await engine.synthesize(medium)
+        XCTAssertEqual(normal.metrics.loadMS, 0)
+        XCTAssertNotEqual(normal.samples.count, initial.samples.count)
+        try await engine.prepareInput(short)
+        let other = try await engine.synthesize(.init(text: short.text, seed: short.seed + 1))
+        XCTAssertEqual(other.metrics.loadMS, 0)
+        XCTAssertNotEqual(initial.samples, other.samples)
+        let restored = try await engine.synthesize(short)
+        XCTAssertEqual(initial.samples, restored.samples)
+    }
+
+
     func testPreloadWarmsOnlyFirstSegmentAndPreservesFullSynthesis() async throws {
         guard #available(macOS 15, iOS 18, *),
               let models = ProcessInfo.processInfo.environment["IRODORI_V5_TEST_MODELS"] else {

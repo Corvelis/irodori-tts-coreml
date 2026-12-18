@@ -21,18 +21,20 @@ private final class TrialSession {
     let textEmbeddings: TrialEmbeddings
     let dit: TrialDiT
     let lengthPredictor: TrialDuration
+    private var checkedDurationModel = false
     private var lastDuration: (text: UUID, speaker: UUID?, style: UUID?, frames: Int)?
     var styleEmbeddings: TrialEmbeddings?
-    // Cache only the last short text condition (at most 1.94 MiB).
+    // Keep a single condition, including inputs using the 64-token encoder.
     // Token IDs include delivery tags. Seed, style and voice are applied later.
     var lastText: (ids: [Int], condition: TrialCondition)?
     var styleCache: (String, TrialCondition)?
     var referenceCache: (ReferenceFile, TrialCondition)?
 
-    init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool, useWideDecoder: Bool) throws {
+    init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool, useWideDecoder: Bool,
+         distillation: IrodoriV5Distillation?) throws {
         // Defer DiT loading until the requested frame and token counts are known.
         models = try TrialModels(root: modelDirectory, componentOverrides: componentOverrides,
-                                 useCompactPlans: useWideDecoder)
+                                 useCompactPlans: useWideDecoder, distillation: distillation)
         decoder = TrialDecoder(models: models, conversation: conversation, useWideDecoder: useWideDecoder)
         tokenizer = try V5PlainTextTokenizer(url: modelDirectory.appendingPathComponent("tokenizer.json"))
         textEmbeddings = try TrialEmbeddings(url: modelDirectory.appendingPathComponent("text-embeddings.f2"))
@@ -40,14 +42,38 @@ private final class TrialSession {
         lengthPredictor = try TrialDuration(url: modelDirectory.appendingPathComponent("duration-weights.f32"))
     }
 
+    private var primed = false
+
+    func primeFastModels() throws {
+        guard !primed, models.distillation?.fastText == true else { return }
+        // A load alone can leave compilation and buffer setup to the first prediction.
+        // Exercise each shape once. Do not cache a draft, change the seed, or emit audio.
+        let ids = try tokenizer.encode("はい。", delivery: .plain)
+        for slots in (models.distillation?.compactMemory == true ? [64] : [32, 64]) {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let model = try models.model("text-speed", units: .cpuAndNeuralEngine,
+                                             function: slots == 64 ? "text64" : nil, slot: "text")
+                _ = try textEmbeddings.encode(ids, with: model, slots: slots)
+            }
+        }
+        try dit.primeShapes()
+        primed = true
+    }
+
     func text(_ prompt: String, delivery: V5Delivery) throws -> TrialCondition {
         let ids = try tokenizer.encode(prompt, delivery: delivery)
         if let lastText, lastText.ids == ids { return lastText.condition }
         lastText = nil
-        let wide = ids.count > TrialEmbeddings.slots && models.manifest.textTokenCapacity == 64
-        let model = try models.model("text-condition", units: .cpuOnly, function: wide ? "text64" : nil, slot: "text")
+        // The 64-token encoder also handles short prompts without a second resident model.
+        let fast = models.distillation?.fastText == true
+        let wide = models.manifest.textTokenCapacity == 64 &&
+            ((fast && models.distillation?.compactMemory == true) || ids.count > TrialEmbeddings.slots)
+        let model = try models.model(fast ? "text-speed" : "text-condition",
+                                     units: fast ? .cpuAndNeuralEngine : .cpuOnly,
+                                     function: wide ? "text64" : nil, slot: "text")
         let encoded = try textEmbeddings.encode(ids, with: model, slots: wide ? 64 : TrialEmbeddings.slots)
-        if !wide { lastText = (ids, encoded) }
+        if !wide || models.distillation?.accelerated == true { lastText = (ids, encoded) }
         return encoded
     }
 
@@ -151,6 +177,15 @@ private final class TrialSession {
            lastDuration.speaker == speaker?.id, lastDuration.style == style?.id {
             return lastDuration.frames
         }
+        if !checkedDurationModel, models.distillation?.fastText == true {
+            let url = models.ditDirectory.appendingPathComponent("duration-speed.mlmodelc/model.mil")
+            if FileManager.default.fileExists(atPath: url.path),
+               let model = try? models.model("duration-speed", units: .cpuAndNeuralEngine, slot: "duration") {
+                lengthPredictor.install(model)
+            }
+            try Task.checkCancellation()
+            checkedDurationModel = true
+        }
         let frames = Double(try lengthPredictor.predict(text: text, speaker: speaker, style: style))
         guard frames.isFinite, frames >= 0 else { throw IrodoriV5Error.model("音声の長さを予測できませんでした。") }
         let maxFrames = models.manifest.ditFunctions.map(\.frames).max() ?? 256
@@ -172,17 +207,26 @@ public actor IrodoriV5Engine {
     private let componentOverrides: URL?
     private let conversation: Bool
     private let useWideDecoder: Bool
+    private let distillation: IrodoriV5Distillation?
     private var session: TrialSession?
 
     /// On iOS, useWideDecoder enables wider INT8 decoder windows and uses
     /// smaller DiT plans when available. A new input size may need a first load.
     public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
                 useWideDecoder: Bool = false) {
+        self.init(modelDirectory: modelDirectory, referenceLibrary: referenceLibrary,
+                  useWideDecoder: useWideDecoder, distillation: nil)
+    }
+
+    /// An explicit configuration takes precedence over standalone model detection.
+    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
+                useWideDecoder: Bool = false, distillation: IrodoriV5Distillation?) {
         self.modelDirectory = modelDirectory
         self.library = referenceLibrary
         self.componentOverrides = nil
         self.conversation = false
         self.useWideDecoder = useWideDecoder
+        self.distillation = distillation ?? .standalonePDD2(at: modelDirectory)
     }
 
     init(modelDirectory: URL, componentOverrides: URL?, conversation: Bool = false) {
@@ -191,14 +235,48 @@ public actor IrodoriV5Engine {
         self.componentOverrides = componentOverrides
         self.conversation = conversation
         self.useWideDecoder = false
+        self.distillation = nil
     }
 
     private func getSession() throws -> TrialSession {
         if let session { return session }
         let loaded = try TrialSession(modelDirectory: modelDirectory, componentOverrides: componentOverrides,
-                                      conversation: conversation, useWideDecoder: useWideDecoder)
+                                      conversation: conversation, useWideDecoder: useWideDecoder,
+                                      distillation: distillation)
         session = loaded
         return loaded
+    }
+
+    /// Prepare the first segment of a draft in an existing accelerated session.
+    /// No diffusion steps, audio decoding, or sampling happen while editing.
+    public func prepareInput(_ request: IrodoriV5Request) throws {
+        guard distillation?.accelerated == true, let session else { return }
+        try Task.checkCancellation()
+        let delivery: V5Delivery = IrodoriV5Markup.matches(in: request.text).isEmpty ? .plain : .markup
+        let speaker = try autoreleasepool { try request.referenceURL.map { try session.reference($0) } }
+        try Task.checkCancellation()
+        let style = try autoreleasepool { try session.style(request.style) }
+        let extra = (speaker?.tokens ?? 0) + (style?.tokens ?? 0)
+        let manifest = session.models.manifest
+        let capacity = min(manifest.textTokenCapacity ?? TrialEmbeddings.slots,
+                           (manifest.ditFunctions.map(\.context).max() ?? 96) - extra)
+        guard var part = try session.tokenizer.chunks(request.text, tokenLimit: capacity, delivery: delivery).first else { return }
+        while true {
+            try Task.checkCancellation()
+            let text = try autoreleasepool { try session.text(part, delivery: delivery) }
+            let frames: Int
+            do {
+                frames = try session.duration(text: text, speaker: speaker, style: style)
+            } catch IrodoriV5Error.durationLimit where part.count > 1 {
+                let halves = try V5PlainTextTokenizer.shorterParts(part, delivery: delivery)
+                guard halves.count == 2, halves[0].count < part.count else { return }
+                part = halves[0]
+                continue
+            }
+            try Task.checkCancellation()
+            _ = try session.models.selectDiT(frames: frames, context: text.tokens + extra, preparing: false)
+            return
+        }
     }
 
     public func preload(_ request: IrodoriV5Request) throws -> IrodoriV5Metrics {
@@ -281,6 +359,18 @@ public actor IrodoriV5Engine {
         var ditMS = 0.0
         var decoderMS = 0.0
         try Task.checkCancellation()
+        if !retainAudio, distillation?.accelerated == true {
+            // Load each shape once on explicit preload. Do not sample any draft audio.
+            firstSegmentProgress?(.generation)
+            if distillation?.fastText == true {
+                try session.primeFastModels()
+            } else {
+                for width in [64, 128, 256] {
+                    try Task.checkCancellation()
+                    _ = try session.models.selectDiT(frames: width, context: 1, preparing: true)
+                }
+            }
+        }
         if referenceURL != nil { firstSegmentProgress?(.reference) }
         let speaker = try measure(&referenceMS) {
             try autoreleasepool { try referenceURL.map { try session.reference($0) } }
@@ -327,6 +417,10 @@ public actor IrodoriV5Engine {
                                                           preparing: !retainAudio && segments == 0) }
             }
             try measure(&decoderMS) {
+                if !retainAudio && segments == 0 && session.models.hasPads {
+                    firstSegmentProgress?(.decoder(0))
+                    try session.decoder.preparePads()
+                }
                 let decoded = try autoreleasepool { try session.decoder.render(latents, progress: firstSegmentProgress) }
                 let segment = decoded.prefix(TrialDiT.trimmedFrames(latents) * 1920)
                 guard !segment.isEmpty, segment.allSatisfy(\.isFinite) else {
@@ -347,7 +441,8 @@ public actor IrodoriV5Engine {
             synthesisMS: synthesis, loadMS: load, referenceMS: referenceMS,
             textMS: textMS, styleMS: styleMS, durationMS: durationMS, ditMS: ditMS, decoderMS: decoderMS,
             memory: memory.finish(), segments: segments, longestTextTokens: longestTextTokens, latentFrames: latentFrames,
-            ditComputeUnits: session.models.ditComputeUnits)
+            ditComputeUnits: session.models.ditComputeUnits,
+            flexibleDecoderUsed: session.models.usedFlexibleDecoder)
         return IrodoriV5Result(samples: samples, seed: seed, metrics: metrics)
     }
 
@@ -391,6 +486,13 @@ public actor IrodoriV5Engine {
     /// smaller DiT plans when available. A new input size may need a first load.
     public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
                 useWideDecoder: Bool = false) {
+        self.init(modelDirectory: modelDirectory, referenceLibrary: referenceLibrary,
+                  useWideDecoder: useWideDecoder, distillation: nil)
+    }
+
+    /// An explicit configuration takes precedence over standalone model detection.
+    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
+                useWideDecoder: Bool = false, distillation: IrodoriV5Distillation?) {
         self.modelDirectory = modelDirectory
     }
 
@@ -398,6 +500,7 @@ public actor IrodoriV5Engine {
 
     public func preloadFirstSegment(_ request: IrodoriV5Request,
                                     progress: @Sendable @escaping (IrodoriV5PreloadStage) -> Void) throws -> IrodoriV5Metrics { throw unsupported }
+    public func prepareInput(_ request: IrodoriV5Request) throws { throw unsupported }
     public func preload(_ request: IrodoriV5Request) throws -> IrodoriV5Metrics { throw unsupported }
     public func synthesize(_ request: IrodoriV5Request) throws -> IrodoriV5Result { throw unsupported }
     public func unload() {}
