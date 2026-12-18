@@ -18,6 +18,7 @@ let package = Package(
         .target(name: "IrodoriTTS", dependencies: ["IrodoriNative", "IrodoriModelFiles"],
                 linkerSettings: [.linkedFramework("AVFoundation")]),
         .target(name: "IrodoriTTSV5", dependencies: ["IrodoriModelFiles"],
+                resources: [.copy("PrivacyInfo.xcprivacy")],
                 linkerSettings: [.linkedFramework("Accelerate"), .linkedFramework("AVFoundation"),
                                  .linkedFramework("CoreML")]),
         .executableTarget(name: "IrodoriCLI", dependencies: ["IrodoriTTS"]),

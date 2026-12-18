@@ -3,8 +3,8 @@ import SwiftUI
 
 struct ModelStorageView: View {
     private enum Removal {
-        case installed(IrodoriV5ModelVariant)
-        case partial(IrodoriV5ModelVariant)
+        case installed(IrodoriV5ModelKind)
+        case partial(IrodoriV5ModelKind)
     }
 
     @ObservedObject var model: TrialViewModel
@@ -14,17 +14,33 @@ struct ModelStorageView: View {
     var body: some View {
         List {
             Section {
-                LabeledContent("端末の空き容量", value: formatBytes(model.freeBytes))
+                if let capacity = model.capacity {
+                    LabeledContent("モデル保存に使える目安", value: formatBytes(capacity.downloadBytesAvailable))
+                    if capacity.importantUsageBytes != nil, let free = capacity.availableBytes {
+                        LabeledContent("現在の空き容量", value: formatBytes(free))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("保存時にシステムが確保できる容量を含むため、現在の空きや「設定」の表示とは異なる場合があります。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else {
+                    LabeledContent("モデル保存に使える目安", value: "計測中")
+                }
                 if let message = model.storageMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            ForEach(IrodoriV5ModelVariant.allCases, id: \.self) { variant in
-                Section(variant == .int8 ? "INT8 · 推奨" : "FP16") {
-                    variantRow(variant)
-                }
+            Section("MF · INT8 · 4ステップ") {
+                variantRow(.mfInt8)
+            }
+            Section("MF · FP16 · 4ステップ") {
+                variantRow(.mfFP16)
+            }
+            Section("PDD2 · 2ステップ") {
+                variantRow(.pdd2)
             }
             Section {
+                Text("初回の準備には追加の空き容量が必要です。モデル間で共有するファイルは、片方を削除しても残ります。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 LicenseButton()
             }
         }
@@ -47,7 +63,7 @@ struct ModelStorageView: View {
     }
 
     @ViewBuilder
-    private func variantRow(_ variant: IrodoriV5ModelVariant) -> some View {
+    private func variantRow(_ variant: IrodoriV5ModelKind) -> some View {
         #if os(iOS)
         if model.manualFormats.contains(variant) {
             Text("ファイルでの場所：このiPhone内 → Irodori V5 → \(variant.localFolder)")
@@ -58,16 +74,20 @@ struct ModelStorageView: View {
         if model.downloading == variant {
             VStack(alignment: .leading, spacing: 8) {
                 if let progress = model.downloadProgress {
-                    ProgressView(value: progress.fraction) {
+                    let received = progress.receivedBytes - progress.localBytes
+                    ProgressView(value: progress.transferBytes == 0 ? 1.0 : Double(received) / Double(progress.transferBytes)) {
                         Text(progress.receivedBytes == progress.totalBytes ? "ファイルを検証中…" : "ダウンロード中…")
                     } currentValueLabel: {
-                        Text("\(formatBytes(progress.receivedBytes)) / \(formatBytes(progress.totalBytes))")
+                        Text("\(formatBytes(received)) / \(formatBytes(progress.transferBytes))")
                             .monospacedDigit()
                     }
+                    if progress.localBytes > 0 {
+                        Text("端末内のデータを再利用 · \(formatBytes(progress.localBytes))").font(.caption)
+                    }
                 } else {
-                    ProgressView("配布情報を確認中…")
+                    ProgressView("配布情報と端末内のデータを確認中…")
                 }
-                Button("中止") { model.cancelDownload() }.buttonStyle(.borderless)
+                Button("一時停止") { model.cancelDownload() }.buttonStyle(.borderless)
             }
             .padding(.vertical, 4)
         } else if let copy = model.downloaded[variant] {
@@ -84,20 +104,28 @@ struct ModelStorageView: View {
             }
             .disabled(model.busy)
         } else {
+            let partial = model.partial[variant] ?? 0
             if model.manualFormats.contains(variant) {
                 Label("手動配置済み", systemImage: "folder").foregroundStyle(.secondary)
                 if model.activeModel?.format != variant {
                     Button("手動配置モデルを使う") { model.chooseModel(variant) }.disabled(model.busy)
+                } else {
+                    Label("使用中", systemImage: "checkmark.circle")
+                }
+            } else {
+                let size = variant == .pdd2 ? "約1.46 GB" : (variant == .mfInt8 ? "約1.57 GB" : "約2.39 GB")
+                let name = variant == .pdd2 ? "PDD2" : variant.label
+                Button { model.downloadModel(variant) } label: {
+                    Label(partial > 0 ? "ダウンロードを再開" : "\(name) をダウンロード（\(size)）",
+                          systemImage: "arrow.down.circle")
+                }
+                .disabled(model.busy)
+                Text("Hugging Face から取得します。").font(.footnote).foregroundStyle(.secondary)
+                if variant == .pdd2 && model.installations.contains(where: { $0.format == .mfInt8 }) {
+                    Text("Small MF INT8 の共通ファイルをすべて再利用できる場合、取得量は約940 MBです。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            let partial = model.partial[variant] ?? 0
-            Button { model.downloadModel(variant) } label: {
-                Label(partial > 0 ? "ダウンロードを再開" : "Hugging Faceからダウンロード",
-                      systemImage: "arrow.down.circle")
-            }
-            .disabled(model.busy)
-            Text(variant == .int8 ? "約1.46 GiB" : "約2.23 GiB")
-                .font(.footnote).foregroundStyle(.secondary)
             if partial > 0 {
                 Button(role: .destructive) { confirm(.partial(variant)) } label: {
                     Label("一時ファイルを削除（\(formatBytes(partial))）", systemImage: "trash")
@@ -113,7 +141,7 @@ struct ModelStorageView: View {
     }
 
     private func formatBytes(_ value: UInt64?) -> String {
-        guard let value else { return "計測中" }
+        guard let value else { return "取得できません" }
         return ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
     }
 }

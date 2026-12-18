@@ -1,0 +1,23 @@
+Irodori TTS v5 Small PDD and distilled decoders • community Core ML conversion
+
+DeNA (dena-ai) distilled Aratako's Irodori-TTS-v5-Small DiT into the
+PDD 4-step and 2-step models and distilled the Japanese Semantic-DACVAE
+decoder. This independent port converts the PDD DiT and conditioners
+to Core ML with INT8 weight compression, separates FP16 step tables and
+shares weights across input shapes. It converts w384-48k and w768-48k to
+FP16 Core ML and adds multiple window sizes for w384.
+
+Upstream revisions
+https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-2step/tree/13233a00063cfd5fd7b8252fcc9a489771fba70e
+https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-4step/tree/a18e2a2f21398e3b870af86110804d551a6d216c
+https://huggingface.co/dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder/tree/6f0939ff6f9b87319d0d813390e1b08f8cdf64b1
+
+Irodori-TTS and Japanese Semantic-DACVAE
+Copyright (c) 2026 Aratako. See DeNA-PDD2.txt, DeNA-PDD4.txt and
+DeNA-Decoder.txt (MIT and the included Apache-2.0 terms).
+ModernBERT Japanese, Copyright (c) 2025 SB Intuitions. See ModernBERT-MIT.txt.
+Meta DACVAE, Copyright (c) Meta Platforms, Inc. and affiliates. Apache-2.0.
+Descript Audio Codec, Copyright (c) 2023-present, Descript. See Descript-MIT.txt.
+
+Use voices only with explicit permission. Do not impersonate others
+without consent, deceive listeners or spread misinformation.

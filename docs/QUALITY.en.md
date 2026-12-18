@@ -6,7 +6,7 @@ Quality is reported using separate numerical, content and acoustic metrics. An e
 
 ## Generated speech
 
-Apple M2 MacBook Air (24 GB), macOS 27.2, Release build. We compared 24 Japanese texts with seeds 11, 29 and 47: 72 pairs / 144 WAVs. One engine was resident at a time; model order alternated by seed. Two warmup utterances per load were excluded. AudioSeal was enabled. Text sanitization and sentence splitting were disabled for exact model comparison.
+Tested on Apple Silicon in a Release build. We compared 24 Japanese texts with seeds 11, 29 and 47: 72 pairs / 144 WAVs. One engine was resident at a time; model order alternated by seed. Two warmup utterances per load were excluded. AudioSeal was enabled. Text sanitization and sentence splitting were disabled for exact model comparison.
 
 The corpus includes short/ordinary/long text, numbers, place names, four Voice Design conditions and four conditions using one synthetic reference voice.
 

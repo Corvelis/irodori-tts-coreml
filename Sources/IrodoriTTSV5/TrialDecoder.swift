@@ -108,10 +108,190 @@ struct TrialDecoder {
         }
     }
 
+    // Use complete windows even at the two ends. The transposed convolutions
+    // and the dilated residuals need context on both sides of internal seams.
+    static func waveWindows(frames: Int) -> [(left: Int, width: Int, skip: Int, count: Int)] {
+        let halo = 9
+        let widths = [24, 28, 32, 40, 48, 56, 64]
+        let width = widths.last { $0 <= frames } ?? frames
+        guard frames >= 13 else { return [] }
+        var windows = [(Int, Int, Int, Int)]()
+        var cursor = 0
+        while cursor < frames {
+            let left = min(max(0, cursor - halo), frames - width)
+            let end = left + width == frames ? frames : left + width - halo
+            windows.append((left, width, cursor - left, end - cursor))
+            cursor = end
+        }
+        return windows
+    }
+
+    static func flexibleWindows(frames: Int, widths: [Int] = [80]) -> [(left: Int, width: Int, skip: Int, count: Int)] {
+        guard frames >= 13, let largest = widths.max(), largest > 18 else { return [] }
+        // Every internal seam needs nine frames on both sides. Minimize
+        // total padded work, allowing a small fixed cost for each dispatch.
+        var path = [Int: (cost: Int, width: Int)]()
+        func solve(_ remaining: Int) -> (cost: Int, width: Int) {
+            if let hit = path[remaining] { return hit }
+            var best = (cost: Int.max, width: 0)
+            for width in widths where width > 18 {
+                let cost = width + 8 + (remaining <= width ? 0 : solve(remaining - width + 18).cost)
+                if cost < best.cost { best = (cost, width) }
+            }
+            path[remaining] = best
+            return best
+        }
+        var result = [(Int, Int, Int, Int)]()
+        var start = 0
+        while start < frames {
+            let left = max(0, start - 9)
+            let width = solve(frames - left).width
+            let right = min(frames, left + width)
+            let end = right == frames ? right : right - 9
+            result.append((left, right - left, start - left, end - start))
+            start = end
+        }
+        return result
+    }
+
+    // Masks are large, but typically only a small part of each mask changes.
+    // Each size has one provider, owned by this serial session.
+    private final class PadInputs {
+        let x: MLMultiArray
+        let masks: [(Int, MLMultiArray)]
+        let features: MLDictionaryFeatureProvider
+        var previous = 0
+
+        init(_ width: Int) throws {
+            x = try trialArray([1, 32, 1, width])
+            var arrays = ["x": x]
+            var fields = [(Int, MLMultiArray)]()
+            for (i, scale) in [1, 12, 120, 960, 1920].enumerated() {
+                let mask = try trialArray([1, 1, 1, width * scale])
+                memset(mask.dataPointer, 0, mask.count * 2)
+                fields.append((scale, mask))
+                arrays["m" + String(i)] = mask
+            }
+            masks = fields
+            features = try trialProvider(arrays)
+        }
+
+        func setLength(_ count: Int) {
+            guard previous != count else { return }
+            for (scale, mask) in masks {
+                let ptr = mask.dataPointer.assumingMemoryBound(to: Float16.self)
+                ptr.advanced(by: min(previous, count) * scale).update(
+                    repeating: count > previous ? 1 : 0, count: abs(previous - count) * scale)
+            }
+            previous = count
+        }
+    }
+
+    private final class PadCache { var entries = [Int: PadInputs]() }
+    private let pads = PadCache()
+
+    private func padPrediction(_ latent: [Float], left: Int, valid: Int, width: Int) throws -> MLMultiArray {
+        let model = try models.model("pad384f" + String(width), units: .cpuAndGPU, slot: "pad")
+        let inputs: PadInputs
+        if let saved = pads.entries[width] { inputs = saved }
+        else {
+            inputs = try PadInputs(width)
+            pads.entries[width] = inputs
+        }
+        inputs.setLength(valid)
+        let input = inputs.x
+        let ptr = input.dataPointer.assumingMemoryBound(to: Float16.self)
+        for c in 0..<32 {
+            for i in 0..<width {
+                ptr[c * width + i] = i < valid ? Float16(latent[(left + i) * 32 + c]) : 0
+            }
+        }
+        let prediction = try model.prediction(from: inputs.features)
+        let out = try trialOutput(prediction, name: "audio")
+        models.warmedPads.insert(width)
+        return out
+    }
+
+    func preparePads() throws {
+        guard models.hasPads else { return }
+        for width in models.padWidths where !models.warmedPads.contains(width) {
+            try Task.checkCancellation()
+            do {
+                try autoreleasepool { _ = try padPrediction([], left: 0, valid: 0, width: width) }
+            } catch {
+                try Task.checkCancellation()
+                models.disableFlexibleDecoder()
+                break
+            }
+        }
+    }
+
+    private func distilled(_ latent: [Float], name: String, flexible: Bool = false) throws -> [Float] {
+        let frames = latent.count / 32
+        let windows = flexible
+            ? Self.flexibleWindows(frames: frames, widths: models.hasPads ? models.padWidths : [80])
+            : Self.waveWindows(frames: frames)
+        guard let first = windows.first, frames * 32 == latent.count else {
+            throw IrodoriV5Error.model("波形復元のフレーム数が不正です。")
+        }
+        let usePads = flexible && models.hasPads
+        let hop = 1920
+        var samples = [Float]()
+        samples.reserveCapacity(frames * hop)
+        for window in windows {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let width: Int
+                let out: MLMultiArray
+                if usePads, let size = models.padWidths.first(where: { $0 >= window.width }) {
+                    width = size
+                    out = try padPrediction(latent, left: window.left, valid: window.width, width: width)
+                } else {
+                    let model = try flexible
+                        ? models.model("exact384", units: .cpuAndGPU, slot: "flexible")
+                        : models.model(name, units: .cpuAndNeuralEngine, function: "f\(first.width)", slot: "wave")
+                    width = window.width
+                    let input = try trialArray([1, 32, 1, width])
+                    let ptr = input.dataPointer.assumingMemoryBound(to: Float16.self)
+                    for i in 0..<width {
+                        for c in 0..<32 { ptr[c * width + i] = Float16(latent[(window.left + i) * 32 + c]) }
+                    }
+                    let prediction = try model.prediction(from: trialProvider(["x": input]))
+                    out = try trialOutput(prediction, name: "audio")
+                }
+                guard out.count == width * hop, out.dataType == .float16, let stride = out.strides.last?.intValue else {
+                    throw IrodoriV5Error.model("DeNA デコーダーの形式が一致しません。")
+                }
+                let buffer = out.dataPointer.assumingMemoryBound(to: Float16.self)
+                let start = window.skip * hop
+                for index in start..<(start + window.count * hop) {
+                    samples.append(Float(buffer[index * stride]))
+                }
+            }
+        }
+        guard samples.count == frames * hop, samples.allSatisfy(\.isFinite) else {
+            throw IrodoriV5Error.model("DeNA デコーダーの出力を確認してください。")
+        }
+        return samples
+    }
+
     func render(_ latent: [Float], progress: (@Sendable (IrodoriV5PreloadStage) -> Void)? = nil) throws -> [Float] {
         let frames = latent.count / 32
         try Task.checkCancellation()
         progress?(.decoder(0))
+        if let ext = models.distillation, ext.decoder != .original {
+            if models.flexibleURL != nil {
+                do {
+                    let audio = try distilled(latent, name: ext.decoder.filename, flexible: true)
+                    models.didDecodeFlexibly()
+                    return audio
+                } catch {
+                    try Task.checkCancellation()
+                    models.disableFlexibleDecoder()
+                }
+            }
+            return try distilled(latent, name: ext.decoder.filename)
+        }
         let first = try autoreleasepool {
             let model = try models.model("decoder_stage_0", units: .cpuOnly, slot: "decoder0")
             let input = try floatArray([1, frames, 32], values: latent)

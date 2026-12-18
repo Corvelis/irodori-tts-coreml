@@ -14,7 +14,7 @@
     "conversion": "Reuses the v4.1 DACVAE encoder and tiled decoder conversion with v5 trial input widths.",
     "v41Provenance": "https://github.com/Corvelis/irodori-tts-coreml/blob/v0.2.0/Distribution/provenance.json"
   },
-  "compiler": "Xcode 27.2 (27B52)",
+  "compiler": "Xcode Core ML compiler",
   "runtimeManifestVersion": 2,
   "optionalInt8DiT": [{"frames": 64, "context": 96}, {"frames": 128, "context": 32}],
   "samplingSteps": 4,

@@ -1,5 +1,16 @@
 # 配布内容と互換性
 
+## Irodori TTS v5（v0.4.1）
+
+- [日本語](V5.md) · [English](V5.en.md) · [PDD2の構成](PDD2-local.md)
+- サンプルとSwift PackageでPDD2単体に対応しました。ソースZIPにはモデルや署名済みアプリを含みません。
+- PDD2とSmall MFは別の配布先で、それぞれモデル版 `v0.1.0` を使います。PDD2の配布一覧はSDK内のSHA-256で検証します。
+- v0.3.1の `IrodoriV5ModelVariant` は `.int8` と `.fp16` の2種類を維持します。既存のswitch文、インストール処理、エンジンの初期化は変更不要です。
+- PDD2は `try await store.install(.pdd2)` で取得できます。全モデルの判定には `IrodoriV5ModelBundle.kind(at:)` を使います。旧v0.4.0でモデル種別を明示したコードは、型を `IrodoriV5ModelKind` に変更し、`.pdd2`、`.mfInt8`、`.mfFP16` に分岐してください。この型で取得した結果は `IrodoriV5InstalledPack` です。
+- 同じアプリを上書きすると、既存のSmall MFと参照音声を使えます。「合成」でMFとPDD2を切り替え、MFではINT8かFP16を選びます。PDD2を選んでからMFに戻ると、前回のMFの精度が選択されます。iPhoneの省メモリ設定は既定でオンです。
+- 「モデル」では保存可能な目安と現在の空き容量を分けて表示します。モデルストアはユーザーが指定した保存向けの容量を優先して判定します。
+- 配布データの動作検証は `python3 Scripts/test_pdd2_download.py <PDD2のpdd2フォルダ> <Small-MFのint8フォルダ>` で実行できます。両方の配布一覧とファイルをローカルに用意してください。テスト用の保存先は終了時に削除されます。
+
 ## Irodori TTS v5 Small MF（v0.3.1）
 
 [GitHub Release](https://github.com/Corvelis/irodori-tts-coreml/releases/tag/v0.3.1) · [日本語ガイド](V5.md) · [English guide](V5.en.md)
