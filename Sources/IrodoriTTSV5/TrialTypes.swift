@@ -21,6 +21,8 @@ public struct IrodoriV5Request: Sendable, Equatable {
     public let style: String
     public let seed: UInt32
     public let referenceURL: URL?
+    /// Fast decoders require a separate installation. Input references stay at 48 kHz.
+    public var decoder: IrodoriV5Decoder = .standard
 
     /// Inline v5 tags (for example, <whisper>…</whisper>) belong in text.
     public init(text: String, style: String = "", seed: UInt32 = 11, referenceURL: URL? = nil) {
@@ -36,7 +38,21 @@ public struct IrodoriV5Result: Sendable {
     public let seed: UInt32
     public let metrics: IrodoriV5Metrics
 
-    public func writeWAV(to url: URL) throws { try IrodoriV5Audio.writeWAV(samples, at: url) }
+    public let sampleRate: Int
+
+    public func writeWAV(to url: URL) throws {
+        // The Fast Decoder has no limiter. Preserve the raw FP32 result and apply
+        // one gain to the whole utterance only when PCM16 would saturate.
+        if sampleRate == 24_000 {
+            let peak = samples.reduce(Float.zero) { max($0, abs($1)) }
+            if peak > 1 {
+                let gain = 0.999 / peak
+                try IrodoriV5Audio.writeWAV(samples.map { $0 * gain }, at: url, sampleRate: sampleRate)
+                return
+            }
+        }
+        try IrodoriV5Audio.writeWAV(samples, at: url, sampleRate: sampleRate)
+    }
 }
 
 public struct IrodoriV5Metrics: Codable, Sendable {

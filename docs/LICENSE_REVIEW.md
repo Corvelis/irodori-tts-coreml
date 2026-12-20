@@ -13,6 +13,7 @@ iPhone・Macのサンプルアプリでは、**モデル** または **参照音
 | 部品 | ライセンス・出典 |
 |---|---|
 | Irodori TTS v5 Small MFと上流由来の実装 | MIT。[モデル](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/tree/add78d8687cf8b99808ca79adf2212e1c3ee2aa6)、[実装LICENSE](https://github.com/Aratako/Irodori-TTS/blob/8761685dfca6fa5fd56a4f1db0316f8254a4ee6a/LICENSE) |
+| Fast Decoder（24 kHz・任意） | [Aratakoさんの元モデル](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/tree/07a777cadedefe89c69a542abf3299b9f90e98c0)は[MIT](../LICENSES/MIT.txt)。[Core ML版の変更点と帰属](#fast-decoder) |
 | Irodori TTS v4.1 Small MFとIrodori由来の実装 | MIT。[モデル](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF)、[実装LICENSE](https://github.com/Aratako/Irodori-TTS/blob/89f9d8fbd4d51ea019867ee1197725ede1df13c5/LICENSE) |
 | ModernBERT Japaneseのエンコーダー・tokenizer | MIT。[LICENSE](https://huggingface.co/sbintuitions/modernbert-ja-310m/blob/77675fc96a7e445e982e2ba90246b816efc74ec6/LICENSE) |
 | Japanese Semantic-DACVAEの追加・変更部分 | MIT。[モデル](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim)。Meta由来部分の条件を保持 |
@@ -42,6 +43,12 @@ v5のモデル単体や独自アプリを配布する場合は、配布対象に
 ## 変換ツールの依存パッケージ
 
 変換時の依存には [coremltools（BSD-3-Clause）](https://github.com/apple/coremltools/blob/main/LICENSE.txt)、[onnx2torch（Apache-2.0）](https://github.com/ENOT-AutoDL/onnx2torch/blob/main/LICENSE)、PyTorch、NumPy、ONNX、Transformers等を使います。それぞれのライセンスに従って別途インストールしてください。Python環境・依存パッケージ・Apple SDKはソース配布に同梱していません。
+
+## Fast Decoder
+
+Small MFとPDD2で共用できる24 kHzの追加デコーダーです。Core ML版では、Apple Neural Engine向けのFP16モデルで推論し、Accelerateで波形を復元します。[変換内容と出典](../LICENSES/FastDecoder-NOTICE.txt)に、元モデルのリビジョンと技術報告の書誌情報を記載しています。
+
+再配布する場合は、Aratakoさんの[MITライセンス](../LICENSES/MIT.txt)の著作権表示と許諾文に加え、Meta DACVAE・Transformers由来の[Apache-2.0](../LICENSES/Apache-2.0.txt)、Descript由来の[MITライセンス](../LICENSES/Descript-MIT.txt)、[変更内容と帰属の表示](../LICENSES/FastDecoder-NOTICE.txt)を保持してください。これらの文書は追加デコーダーの配布ファイルにも含まれます。
 
 ## DeNA PDD2
 

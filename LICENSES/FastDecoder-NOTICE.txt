@@ -1,0 +1,11 @@
+Semantic-DACVAE-Japanese-32dim-Fast-Decoder
+Copyright (c) 2026 Aratako. MIT, see MIT.txt.
+https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/tree/07a777cadedefe89c69a542abf3299b9f90e98c0
+Please cite the Irodori-TTS v5 Technical Report, Chihiro Arata (2026), arXiv:2612.20156.
+Local Core ML conversion of the decoder only. 64/128-frame padded inference with
+masked attention and convolution, shared overlap, scaled FP16 Neural Engine inference,
+and Swift Accelerate real inverse FFT for the inverse STFT. Native 24 kHz output. No Liquid Codec weights are included.
+Upstream implementation https://github.com/Aratako/Irodori-TTS
+Transformers adaptations, Copyright The HuggingFace Team, Apache-2.0.
+Meta DACVAE, Copyright (c) Meta Platforms, Inc. and affiliates, Apache-2.0.
+See Apache-2.0.txt and Descript-MIT.txt for inherited terms.

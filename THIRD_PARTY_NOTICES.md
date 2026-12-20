@@ -6,6 +6,7 @@ the conditions of the checkpoint, tokenizer, audio codec or reference recordings
 | Component | Source and attribution | Declared license / included text |
 |---|---|---|
 | Irodori TTS v5 Small MF weights | [Aratako/Irodori-TTS-v5-Small-MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF/tree/add78d8687cf8b99808ca79adf2212e1c3ee2aa6), revision `add78d8687cf8b99808ca79adf2212e1c3ee2aa6` | MIT, [text](LICENSES/MIT.txt) |
+| Optional 24 kHz Fast Decoder | [Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder/tree/07a777cadedefe89c69a542abf3299b9f90e98c0), Copyright (c) 2026 Aratako | [MIT](LICENSES/MIT.txt), [changes and attribution](LICENSES/FastDecoder-NOTICE.txt) |
 | Irodori v5 implementation | [Aratako/Irodori-TTS](https://github.com/Aratako/Irodori-TTS/tree/8761685dfca6fa5fd56a4f1db0316f8254a4ee6a), Copyright (c) 2026 Aratako | MIT, [text](LICENSES/MIT.txt) |
 | Irodori TTS v4.1 Small MF weights | [Aratako/Irodori-TTS-v4.1-Small-MF](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF), revision `ccc78f5d480b6e51b69b2d5042a14c4da04fea6e` | MIT, [text](LICENSES/MIT.txt) |
 | Irodori implementation and derived conversion modules | [Aratako/Irodori-TTS](https://github.com/Aratako/Irodori-TTS/tree/89f9d8fbd4d51ea019867ee1197725ede1df13c5), Copyright (c) 2026 Aratako | MIT, [text](LICENSES/MIT.txt) |

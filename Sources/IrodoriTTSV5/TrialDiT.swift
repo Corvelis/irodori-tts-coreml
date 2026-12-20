@@ -28,9 +28,23 @@ final class TrialDiT {
     private let outputWidth: Int
     private let stepTables: [MLMultiArray]
 
-    // Sessions serialize generation. Reuse the most recent context allocation
-    // and clear only the trailing live rows of the previous request.
-    private var packed: (width: Int, ids: [UUID], tokens: Int, k: MLMultiArray, v: MLMultiArray)?
+    private struct Context {
+        var ids: [UUID]
+        var tokens: Int
+        let k: MLMultiArray
+        let v: MLMultiArray
+    }
+    // Both widths occur in a normal mixed-length conversation. Never discard
+    // the narrow allocation just because one response required a wide graph.
+    private var packed: [Int: Context] = [:]
+    private struct Plan {
+        let noise: MLMultiArray
+        let mask: MLMultiArray
+        let options: MLPredictionOptions
+        let feeds: [MLFeatureProvider]
+    }
+    private var plans: [String: Plan] = [:]
+    private var initialNoise: (seed: UInt32, values: [Float])?
     private var rope = [Int: (MLMultiArray, MLMultiArray)]()
 
     init(models: TrialModels) throws {
@@ -72,32 +86,51 @@ final class TrialDiT {
     func generate(frames: Int, seed: UInt32, conditions: [TrialCondition], preparing: Bool) throws -> [Float] {
         let contextTokens = conditions.reduce(0) { $0 + $1.tokens }
         let (function, model) = try models.selectDiT(frames: frames, context: contextTokens, preparing: preparing)
-        let noise = try trialArray([1, function.frames, 32])
-        let outputBacking = try trialArray([1, function.frames, outputWidth])
-        let options = MLPredictionOptions()
-        options.outputBackings = ["velocity": outputBacking]
         let (keys, values) = try context(conditions, width: function.context)
-        var flags = [Float16](repeating: -10000, count: function.frames + function.context)
-        for frame in 0..<frames { flags[frame] = 0 }
-        for token in 0..<contextTokens { flags[function.frames + token] = 0 }
-        let mask = try halfArray([1, 1, 1, flags.count], values: flags)
-        let (cosArray, sinArray) = try rotation(function.frames)
-        var random = TrialRandom(state: UInt64(seed))
-        var latent = [Float](repeating: 0, count: frames * 32)
-        for index in stride(from: 0, to: latent.count, by: 2) {
-            (latent[index], latent[index + 1]) = random.gaussian()
+        let plan: Plan
+        if let hit = plans[function.name] {
+            plan = hit
+        } else {
+            let noise = try trialArray([1, function.frames, 32])
+            let options = MLPredictionOptions()
+            options.outputBackings = ["velocity": try trialArray([1, function.frames, outputWidth])]
+            let mask = try trialArray([1, 1, 1, function.frames + function.context])
+            let (cosArray, sinArray) = try rotation(function.frames)
+            let feeds = try stepTables.map { table in
+                try trialProvider(["noise": noise, "keys": keys, "values": values,
+                    "mask_bias": mask, "rope_cos": cosArray, "rope_sin": sinArray, "step_table": table])
+            }
+            plan = Plan(noise: noise, mask: mask, options: options, feeds: feeds)
+            // Only accelerated sessions keep their per-width K/V arrays.
+            if models.distillation?.accelerated == true { plans[function.name] = plan }
+        }
+        let noise = plan.noise
+        let flags = plan.mask.dataPointer.assumingMemoryBound(to: Float16.self)
+        flags.update(repeating: -10000, count: plan.mask.count)
+        flags.update(repeating: 0, count: frames)
+        (flags + function.frames).update(repeating: 0, count: contextTokens)
+        // Cache only the deterministic Gaussian prefix, never a generated latent.
+        var latent: [Float]
+        if let cached = initialNoise, cached.seed == seed, cached.values.count >= frames * 32 {
+            latent = Array(cached.values.prefix(frames * 32))
+        } else {
+            var random = TrialRandom(state: UInt64(seed))
+            var values = [Float](repeating: 0, count: max(frames, 256) * 32)
+            for i in stride(from: 0, to: values.count, by: 2) {
+                (values[i], values[i + 1]) = random.gaussian()
+            }
+            initialNoise = (seed, values)
+            latent = Array(values.prefix(frames * 32))
         }
         let input = noise.dataPointer.assumingMemoryBound(to: Float16.self)
         memset(input, 0, noise.count * 2)
-        for (step, table) in stepTables.enumerated() {
+        for (step, features) in plan.feeds.enumerated() {
             let dt = schedule[step + 1] - schedule[step]
             let offset = outputWidth == 32 ? 0 : step * 32
             try Task.checkCancellation()
             for index in latent.indices { input[index] = Float16(latent[index]) }
             try autoreleasepool {
-                let features = try trialProvider(["noise": noise, "keys": keys, "values": values,
-                    "mask_bias": mask, "rope_cos": cosArray, "rope_sin": sinArray, "step_table": table])
-                let output = try model.prediction(from: features, options: options)
+                let output = try model.prediction(from: features, options: plan.options)
                 let velocity = try trialOutput(output, name: "velocity")
                 guard velocity.dataType == .float16, velocity.shape.map(\.intValue) == [1, function.frames, outputWidth] else {
                     throw IrodoriV5Error.model("DiT の出力サイズが一致しません。")
@@ -134,11 +167,18 @@ final class TrialDiT {
         return (cosArray, sinArray)
     }
 
+    // Only stage the conditioning tensors. Generation always verifies their
+    // identities and runs the full schedule, even after an interrupted edit.
+    func prepareContext(_ conditions: [TrialCondition], width: Int) throws {
+        _ = try context(conditions, width: width)
+    }
+
     private func context(_ conditions: [TrialCondition], width: Int) throws -> (MLMultiArray, MLMultiArray) {
         let ids = conditions.map(\.id)
         let n = conditions.reduce(0) { $0 + $1.tokens }
+        guard n <= width else { throw IrodoriV5Error.model("音声条件の長さがモデルの上限を超えています。") }
         let k: MLMultiArray, v: MLMultiArray
-        if let old = packed, old.width == width {
+        if let old = packed[width] {
             if old.ids == ids { return (old.k, old.v) }
             k = old.k
             v = old.v
@@ -151,32 +191,19 @@ final class TrialDiT {
                 }
             }
         } else {
-            packed = nil
             k = try trialArray([12, 20, width, 64])
             v = try trialArray([12, 20, width, 64])
             memset(k.dataPointer, 0, k.count * 2)
             memset(v.dataPointer, 0, v.count * 2)
         }
-        pack(conditions, to: width, using: \.keys, into: k)
-        pack(conditions, to: width, using: \.values, into: v)
-        if models.distillation?.accelerated == true { packed = (width, ids, n, k, v) }
-        return (k, v)
-    }
-
-    private func pack(_ conditions: [TrialCondition], to width: Int,
-                      using values: KeyPath<TrialCondition, [Float16]>, into output: MLMultiArray) {
-        let target = output.dataPointer.assumingMemoryBound(to: Float16.self)
         var offset = 0
         for condition in conditions {
-            let count = condition.tokens * 64
-            condition[keyPath: values].withUnsafeBufferPointer { source in
-                for head in 0..<(12 * 20) {
-                    let destination = target + (head * width + offset) * 64
-                    memcpy(destination, source.baseAddress! + head * count, count * 2)
-                }
-            }
+            condition.keys.copy(into: k, width: width, offset: offset)
+            condition.values.copy(into: v, width: width, offset: offset)
             offset += condition.tokens
         }
+        if models.distillation?.accelerated == true { packed[width] = Context(ids: ids, tokens: n, k: k, v: v) }
+        return (k, v)
     }
 
     static func trimmedFrames(_ latent: [Float]) -> Int {

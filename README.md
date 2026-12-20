@@ -1,10 +1,12 @@
 # Irodori TTS v5 for Core ML
 
-iPhoneとApple Silicon Macで、日本語の音声を48 kHzで合成できます。モデルを一度ダウンロードすれば、オフラインで使えます。声や話し方は、文章に付けるタグ、話し方の指示、参照音声、seedで指定できます。
+iPhoneとApple Silicon Macで日本語の音声を合成できます。モデルを一度ダウンロードすれば、オフラインで使えます。声や話し方は、文章に付けるタグ、話し方の指示、参照音声、seedで指定できます。
 
 **対応環境**　iOS 18以降のiPhone／macOS 15以降のApple Silicon Mac
 
 [English](docs/V5.en.md) · [使い方ガイド](docs/V5.md) · [PDD2の実測値](#pdd2の実測値) · [Swift Package](#swift-packageを使う)
+
+> **v0.5.0の新機能**　Small MFとPDD2で、従来の48 kHzに加えて、Aratakoさんの **Fast Decoder（24 kHz）** を選べます。[18秒の実機デモと使い方を見る](#fast-decoder)
 
 ## 基本機能のデモ
 
@@ -27,7 +29,7 @@ https://github.com/user-attachments/assets/53433ba9-b82a-4567-9c21-b39d7910ffcd
 
 ## モデルの比較
 
-| モデル | 合成ステップ数 | 出力 | 初回ダウンロード |
+| モデル | 合成ステップ数 | 標準出力 | 初回ダウンロード |
 |:---|---:|---:|---:|
 | [Small MF INT8](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML) | 4 | 48 kHz | 約1.57 GB |
 | [Small MF FP16](https://huggingface.co/AILogDev/Irodori-TTS-v5-Small-MF-CoreML) | 4 | 48 kHz | 約2.39 GB |
@@ -35,9 +37,35 @@ https://github.com/user-attachments/assets/53433ba9-b82a-4567-9c21-b39d7910ffcd
 
 アプリで取得したSmall MF INT8と共通のファイルをすべて再利用できる場合、PDD2の追加ダウンロードは約940 MBです。
 
-## DeNA PDD2の紹介と実機デモ
+## Fast Decoder
 
-DeNAの2ステップ蒸留モデルと軽量デコーダー（w384）を組み合わせたPDD2を追加しました。PDD2単体で、Small MFと同じように参照音声やタグを使えます。
+[AratakoさんのFast Decoder](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder) は、音声の特徴量から波形を作る処理を軽くします。出力は **24 kHz** で、標準の **48 kHz** よりも高音域が狭くなります。
+
+1. **モデル** タブで **Fast Decoder をダウンロード** を押します。約38 MBの追加で、Small MF INT8・FP16とPDD2のすべてに使えます。
+2. **合成** タブの **デコーダー** で **Fast Decoder · 24 kHz** を選び、**事前ロード** → **合成** の順に押します。いつでも **標準 · 48 kHz** に戻せます。
+
+### iPhone 17 Proでの実機デモ
+
+機内モードでPDD2とFast Decoderを使い、通常の声とささやきで別々の文章を読み上げます。開発版での収録のため、動画の **Fast ANE** は配布版の **Fast Decoder · 24 kHz** にあたります。
+
+**18秒・音声あり**
+
+https://github.com/user-attachments/assets/3bede01f-0136-4b66-9045-a64d419a5084
+
+| 読み方 | 生成音声 | 合成時間 | 合成RTF | ピークRAM | タップから再生要求まで |
+|:---|---:|---:|---:|---:|---:|
+| 通常 | 7.44秒 | 66 ms | 0.0089 | 418 MiB | 133 ms |
+| ささやき | 6.40秒 | 63 ms | 0.0099 | 438 MiB | 134 ms |
+
+合成RTFは合成時間を生成音声の長さで割った値です。事前ロードや再生は含みません。ピークRAMはアプリ全体のフットプリントです。表は動画の各1回の結果です。
+
+**文章を変えた場合**　v0.5.0の配布候補で事前ロード後に16文を順に合成し、入力準備のタイミングを4通りに変えて計64回測定しました。平均合成RTFは **0.01345**、0.01未満は20回でした。モデルの追加ロードはありませんでした。
+
+[Core MLモデル](https://huggingface.co/AILogDev/Semantic-DACVAE-Japanese-32dim-Fast-Decoder-CoreML) · [Swiftで24 kHzのWAVを保存する](docs/V5.md#pdd2でwavを作る) · [Fast Decoderの出典](LICENSES/FastDecoder-NOTICE.txt)
+
+## DeNA PDD2の実機デモ（標準48 kHz）
+
+PDD2の標準設定では、DeNAの2ステップ蒸留モデルと軽量デコーダー（w384）を使います。PDD2単体で、Small MFと同じように参照音声やタグを使えます。
 
 iPhoneで通常の読み上げとささやきを合成し、それぞれの合成時間、RTF、ピークRAMを画面で確認できます。
 
@@ -56,7 +84,7 @@ https://github.com/user-attachments/assets/fdc5b2f6-9c9d-44ed-8721-55f110e3ca35
 | 通常 | 12.84秒 | 232 ms | 0.0181 | 757 MiB | 285 ms |
 | ささやき | 6.40秒 | 105 ms | 0.0164 | 760 MiB | 195 ms |
 
-合成RTFは合成時間を生成音声の長さで割った値です。事前ロードと再生は合成時間に含みません。ピークRAMはアプリ全体のフットプリントです。表は動画の各1回の結果で、短い文章では0.02を超えることもあります。
+短い文章では合成RTFが0.02を超えることもあります。Fast Decoderの動画とは文章や設定が異なるため、デコーダー単体の効果は比較できません。
 
 ### M2 MacBook Air
 
@@ -73,11 +101,14 @@ Swift PackageでPDD2を事前ロードし、通常とささやきの2文を交�
 
 ## Swift Packageを使う
 
-v0.4.1の公開後は、Xcodeの **File → Add Package Dependencies…** で `https://github.com/Corvelis/irodori-tts-coreml.git` を入力し、**Exact Version** に `0.4.1` を指定します。アプリに追加する製品は **IrodoriTTSV5** です。
+Xcodeの **File → Add Package Dependencies…** から追加し、アプリのターゲットに **IrodoriTTSV5** を選びます。
 
-公開前は **Add Local…** から `Package.swift` があるフォルダーを選びます。モデルは初回に別途取得します。
+- **GitHubから追加**　`https://github.com/Corvelis/irodori-tts-coreml.git` を入力し、**Exact Version** に `0.5.0` を指定します。
+- **ソースZIPから追加**　**Add Local…** で展開先の `Package.swift` があるフォルダーを選びます。
 
-[Package.swiftとWAV保存のコード例](docs/V5.md#swift-package) · [以前の版からの変更点](docs/RELEASE.md)
+モデルは別途取得します。既存のアプリは設定を変えずに48 kHzで合成できます。
+
+[導入手順とPackage.swift](docs/V5.md#swift-package) · [Fast DecoderとWAV保存のコード例](docs/V5.md#pdd2でwavを作る) · [変更点](docs/RELEASE.md)
 
 ## ライセンス
 
@@ -85,9 +116,10 @@ v0.4.1の公開後は、Xcodeの **File → Add Package Dependencies…** で `h
 
 | モデル | 提供元 | ライセンス |
 |---|---|---|
-| [Irodori TTS v5 Small MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) | Aratako | MIT |
+| [Irodori TTS v5 Small MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) | Aratakoさん | MIT |
 | [Irodori TTS v5 Small PDD2](https://huggingface.co/dena-ai/Irodori-TTS-v5-Small-PDD-2step) | DeNA | MIT |
 | [蒸留デコーダー（w384・48 kHz）](https://huggingface.co/dena-ai/Semantic-DACVAE-Japanese-32dim-Distilled-Decoder) | DeNA | MIT / Apache-2.0 |
+| [Fast Decoder（24 kHz）](https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder) | Aratakoさん | [MIT・変換時の表記](LICENSES/FastDecoder-NOTICE.txt) |
 
 他の人の声を再現するには本人の明示的な同意が必要です。無断のなりすましや、人を欺く目的での利用、誤情報の拡散は禁止です。
 

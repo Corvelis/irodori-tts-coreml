@@ -34,6 +34,13 @@ private struct LicenseView: View {
                     document("Descript Audio Codec", "LICENSES/Descript-MIT.txt", "MIT")
                     document("変換元のバージョンと設定", "V5/provenance.json")
                 }
+                Section("Aratako Fast Decoder · 24 kHz") {
+                    Text("非公式の試用版です。音声復元部を Core ML に変換しました。Fast Decoder は FP16 で推論し、波形の復元に Accelerate を使用します。")
+                    Link("Aratako · Fast Decoder", destination: URL(string: "https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim-Fast-Decoder")!)
+                    document("Fast Decoder の出典と変更", "LICENSES/FastDecoder-NOTICE.txt")
+                    document("Aratako", "LICENSES/MIT.txt", "MIT")
+                    document("上流由来部分", "LICENSES/Apache-2.0.txt", "Apache 2.0")
+                }
                 Section("DeNA · PDD2 と追加モデル") {
                     document("PDD2 単体版の出典", "LICENSES/PDD2-NOTICE.txt")
                     document("PDD2 単体版の変換情報", "LICENSES/PDD2-provenance.json")

@@ -1,6 +1,6 @@
 import Foundation
 
-enum V5Delivery: Sendable {
+enum V5Delivery: Sendable, Equatable {
     case plain
     case tagged(String)
     case whisper
@@ -265,7 +265,19 @@ final class V5PlainTextTokenizer {
         return middle
     }
 
+    // Chunk validation and encoding normally visit the same segment twice.
+    // Compare bytes because markup boundaries are offsets in the original input.
+    private var lastSegment: (text: String, delivery: V5Delivery, ids: [Int])?
     func encode(_ text: String, delivery: V5Delivery) throws -> [Int] {
+        if let hit = lastSegment, hit.delivery == delivery, hit.text.utf8.elementsEqual(text.utf8) {
+            return hit.ids
+        }
+        let ids = try segmentIDs(text, delivery: delivery)
+        if text.utf8.count <= 2048 { lastSegment = (text, delivery, ids) }
+        return ids
+    }
+
+    private func segmentIDs(_ text: String, delivery: V5Delivery) throws -> [Int] {
         switch delivery {
         case .plain:
             return encode(text)

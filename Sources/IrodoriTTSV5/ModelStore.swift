@@ -330,3 +330,170 @@ private final class FileDownloadProgress: NSObject, URLSessionDownloadDelegate, 
         update(UInt64(max(0, totalBytesWritten)))
     }
 }
+
+public extension IrodoriV5ModelSource {
+    static let fastDecoder = try! Self(
+        huggingFaceRepository: "AILogDev/Semantic-DACVAE-Japanese-32dim-Fast-Decoder-CoreML",
+        revision: "v0.1.0")
+}
+
+/// The optional 24 kHz decoder works with Small MF and PDD2.
+/// The standard decoder is part of the base installation.
+public enum IrodoriV5Decoder: String, CaseIterable, Sendable, Codable {
+    case standard, fastANE
+
+    private static let index: [String: [V5DistributionManifest.File]] = {
+        guard let url = Bundle.module.url(forResource: "DecoderFiles", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let files = try? JSONDecoder().decode([String: [V5DistributionManifest.File]].self, from: data)
+        else { return [:] }
+        return files
+    }()
+
+    fileprivate var variant: String { "ane" }
+    fileprivate var entries: [V5DistributionManifest.File] { self == .fastANE ? Self.index[variant] ?? [] : [] }
+    public var downloadBytes: UInt64 { entries.reduce(0) { $0 + $1.bytes } }
+
+    fileprivate func folder(_ root: URL, partial: Bool = false) throws -> URL {
+        guard self != .standard, !entries.isEmpty else { throw IrodoriV5DownloadError.invalidManifest }
+        let name = "Fast-" + variant.uppercased()
+        return try ModelFiles.safeURL(partial ? ".\(name)-download" : name, under: root)
+    }
+
+    fileprivate func marker(in folder: URL) throws -> URL {
+        try ModelFiles.safeURL(".irodori-decoder", under: folder)
+    }
+
+    fileprivate var receipt: Data {
+        Data(([rawValue] + entries.map { $0.path + ":" + $0.sha256 }).joined(separator: "\n").utf8)
+    }
+
+    fileprivate func owns(_ folder: URL) -> Bool {
+        (try? Data(contentsOf: marker(in: folder))) == receipt
+    }
+
+    fileprivate func size(_ entry: V5DistributionManifest.File, in folder: URL) -> UInt64 {
+        guard let url = try? ModelFiles.safeURL(entry.path, under: folder),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              (attrs[.size] as? NSNumber)?.uint64Value == entry.bytes else { return 0 }
+        return entry.bytes
+    }
+
+    /// Hash once when opening a decoder, never on a text edit or warm synthesis.
+    func verifiedGraph(in root: URL) throws -> URL {
+        let folder = try folder(root)
+        guard owns(folder) else { throw IrodoriV5Error.model("モデル画面から Fast Decoder を追加してください。") }
+        for entry in entries {
+            let url = try ModelFiles.safeURL(entry.path, under: folder)
+            guard size(entry, in: folder) == entry.bytes,
+                  try ModelFiles.checksum(url, checkingCancellation: true) == entry.sha256
+            else { throw IrodoriV5DownloadError.corruptFile(entry.path) }
+        }
+        return try ModelFiles.safeURL("ANE128.mlmodelc", under: folder)
+    }
+}
+
+extension IrodoriV5ModelStore {
+    public nonisolated func installedDecoder(_ kind: IrodoriV5Decoder) -> URL? {
+        guard let folder = try? kind.folder(directory), kind.owns(folder),
+              kind.entries.allSatisfy({ kind.size($0, in: folder) == $0.bytes }) else { return nil }
+        return folder
+    }
+
+    public nonisolated func partialDecoderBytes(_ kind: IrodoriV5Decoder) -> UInt64? {
+        guard let folder = try? kind.folder(directory, partial: true), kind.owns(folder) else { return nil }
+        return kind.entries.reduce(0) { $0 + kind.size($1, in: folder) }
+    }
+
+    /// Install from a pinned release or mirror. Completed files survive cancellation.
+    @discardableResult
+    public func installDecoder(_ kind: IrodoriV5Decoder, from source: IrodoriV5ModelSource = .fastDecoder,
+        progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void = { _ in }) async throws -> URL {
+        try await stageDecoder(kind, root: source.resolveRoot, progress: progress)
+    }
+
+    /// Import a local copy of the distribution with the same checks as an online install.
+    @discardableResult
+    public func installDecoder(_ kind: IrodoriV5Decoder, fromDirectory root: URL,
+        progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void = { _ in }) async throws -> URL {
+        guard root.isFileURL else { throw IrodoriV5DownloadError.invalidSource }
+        return try await stageDecoder(kind, root: root, progress: progress)
+    }
+
+    private func stageDecoder(_ kind: IrodoriV5Decoder, root: URL,
+        progress: @escaping @Sendable (IrodoriV5DownloadProgress) -> Void) async throws -> URL {
+        guard !installing else { throw IrodoriV5DownloadError.busy }
+        let lock = try lockStore()
+        installing = true
+        defer { close(lock); installing = false }
+        let target = try kind.folder(directory)
+        let partial = try kind.folder(directory, partial: true)
+        if files.fileExists(atPath: target.path) {
+            guard kind.owns(target) else { throw IrodoriV5DownloadError.occupied }
+            do {
+                _ = try kind.verifiedGraph(in: directory)
+                return target
+            } catch IrodoriV5DownloadError.corruptFile {
+                try files.moveItem(at: target, to: partial)
+            }
+        }
+        if files.fileExists(atPath: partial.path) {
+            guard kind.owns(partial) else { throw IrodoriV5DownloadError.occupied }
+        } else {
+            try files.createDirectory(at: partial, withIntermediateDirectories: false)
+            try kind.receipt.write(to: kind.marker(in: partial), options: .atomic)
+        }
+        var managed = partial
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? managed.setResourceValues(values)
+        var pending = [V5DistributionManifest.File]()
+        var complete: UInt64 = 0
+        let total = kind.downloadBytes
+        for entry in kind.entries {
+            try Task.checkCancellation()
+            let file = try ModelFiles.safeURL(entry.path, under: partial)
+            if files.fileExists(atPath: file.path) {
+                if try verified(file, entry: entry) { complete += entry.bytes; continue }
+                guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+                else { throw IrodoriV5DownloadError.occupied }
+                try files.removeItem(at: file)
+            }
+            pending.append(entry)
+        }
+        try Self.storageCapacity(at: partial).check(required: total - complete)
+        let base = root.isFileURL ? try ModelFiles.safeURL(kind.variant, under: root)
+                                  : root.appendingPathComponent(kind.variant)
+        for entry in pending {
+            try Task.checkCancellation()
+            let path = try ModelFiles.safeURL(entry.path, under: partial)
+            try files.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if base.isFileURL {
+                let original = try ModelFiles.safeURL(entry.path, under: base)
+                guard try verified(original, entry: entry) else { throw IrodoriV5DownloadError.corruptFile(entry.path) }
+                try files.copyItem(at: original, to: path)
+                guard try verified(path, entry: entry) else { throw IrodoriV5DownloadError.corruptFile(entry.path) }
+            } else {
+                try await download(entry, from: base, to: path, completed: complete, total: total,
+                                   localBytes: 0, progress: progress)
+            }
+            complete += entry.bytes
+            progress(.init(receivedBytes: complete, totalBytes: total, file: entry.path, localBytes: 0))
+        }
+        try Task.checkCancellation()
+        try files.moveItem(at: partial, to: target)
+        return target
+    }
+
+    /// Unload engines using this decoder first. Base models are left intact.
+    public func removeDecoder(_ kind: IrodoriV5Decoder) throws {
+        guard !installing else { throw IrodoriV5DownloadError.busy }
+        let lock = try lockStore()
+        defer { close(lock) }
+        let folders = try [kind.folder(directory), kind.folder(directory, partial: true)]
+            .filter { files.fileExists(atPath: $0.path) }
+        guard folders.allSatisfy({ kind.owns($0) }) else { throw IrodoriV5DownloadError.occupied }
+        for folder in folders { try files.removeItem(at: folder) }
+    }
+}

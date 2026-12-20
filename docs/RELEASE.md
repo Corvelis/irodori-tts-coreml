@@ -1,5 +1,27 @@
 # 配布内容と互換性
 
+## Irodori TTS v5（v0.5.0）
+
+### Fast Decoderで24 kHz出力を選べます
+
+v0.4.1では音声出力は48 kHzのみでした。v0.5.0では、AratakoさんのFast Decoderを追加すると、同じモデルで24 kHzも選べます。Small MF INT8・FP16とDeNA PDD2で、Apple Neural Engine向けのFP16版を共用します。**標準の48 kHzを使い続ける場合は、追加のダウンロードもコードの変更も不要です。**
+
+- **サンプルアプリ**　**モデル** → **Fast Decoder をダウンロード**（約38 MB）の後、**合成** → **デコーダー** で **Fast Decoder · 24 kHz** を選びます。削除すると標準に戻り、取得済みのモデルと参照音声は残ります。
+- **Swift Package**　製品名は `IrodoriTTSV5` です。モデルと同じストアで `try await store.installDecoder(.fastANE)` を一度実行し、エンジンに `decoderStore: store` を渡します。合成ごとに `request.decoder = .fastANE` または `.standard` を選べます。
+- **再生と保存**　24 kHzでは48 kHzより高音域が狭くなります。独自のプレーヤーやWAV出力を使う場合は、サンプルレートに `audio.sampleRate` を指定してください。
+
+[実機デモと測定結果](../README.md#fast-decoder) · [Swiftのコード例](V5.md#pdd2でwavを作る) · [出典と変更点](../LICENSES/FastDecoder-NOTICE.txt)
+
+### v0.5.0 in English
+
+v0.4.1 supported 48 kHz output only. In v0.5.0, Fast Decoder adds optional **24 kHz** output for Small MF INT8, Small MF FP16 and DeNA PDD2. All three share one FP16 conversion of Aratako’s decoder for the Apple Neural Engine. **Existing apps keep 48 kHz output without code changes or extra downloads.**
+
+- **Sample app** — In **Models (モデル)**, tap **Fast Decoder をダウンロード** (about 38 MB). In **Synthesis (合成)**, choose **Fast Decoder · 24 kHz** under **デコーダー**. Removing the decoder restores the default and keeps your models and reference recordings.
+- **Swift Package** — The product remains `IrodoriTTSV5`. Run `try await store.installDecoder(.fastANE)` once on your model store and pass `decoderStore: store` to the engine. Set `request.decoder` to `.fastANE` or `.standard` for each request.
+- **Playback and export** — The 24 kHz output has a narrower frequency range. Use `audio.sampleRate` in custom players and WAV writers.
+
+[Demo and measurements](V5.en.md#fast-decoder) · [Swift example](V5.en.md#generate-wav-files-with-pdd2) · [Credits and conversion notes](../LICENSES/FastDecoder-NOTICE.txt)
+
 ## Irodori TTS v5（v0.4.1）
 
 - [日本語](V5.md) · [English](V5.en.md) · [PDD2の構成](PDD2-local.md)
