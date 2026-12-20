@@ -1,0 +1,64 @@
+{
+  "ane": [
+    {
+      "bytes": 512,
+      "path": "ANE64.mlmodelc/coremldata.bin",
+      "sha256": "508b945037f15e6799b2ce4b0901a6ce55254109889ae291d5f33289a4948235"
+    },
+    {
+      "bytes": 163110,
+      "path": "ANE64.mlmodelc/model.mil",
+      "sha256": "10f98d0dec2423426fb2359b005641ea6d0523f1ced77b37078bc8c945473cfb"
+    },
+    {
+      "bytes": 2542,
+      "path": "ANE64.mlmodelc/metadata.json",
+      "sha256": "87ef506693742fb84ae0d732ad7c619dda2300d67c0e3da39c0c219dfabb15a5"
+    },
+    {
+      "bytes": 18587844,
+      "path": "ANE64.mlmodelc/weights/weight.bin",
+      "sha256": "26904f0d17779a7ec424eec6343ea89d0fdb960fc76c10c7f11ba47990ee8e20"
+    },
+    {
+      "bytes": 513,
+      "path": "ANE128.mlmodelc/coremldata.bin",
+      "sha256": "44587eb3515c9f7491d74d7528e894f9c02ed007e9a6820108bbe0f2964766c9"
+    },
+    {
+      "bytes": 163117,
+      "path": "ANE128.mlmodelc/model.mil",
+      "sha256": "1495c4f35b1a684de3301de037cde082345abf4735be917d4bb02913d3e2e703"
+    },
+    {
+      "bytes": 2545,
+      "path": "ANE128.mlmodelc/metadata.json",
+      "sha256": "77cbd8d0b67d3b03208cd1f9473bee9bbe1e10c8b5e0ea27e821d93bb2e6f991"
+    },
+    {
+      "bytes": 18833604,
+      "path": "ANE128.mlmodelc/weights/weight.bin",
+      "sha256": "c2afb4f18b1ce4cfe982b22ad0821f30b7ae2ea0cc7a33c58c8bc17a8d6ef924"
+    },
+    {
+      "bytes": 858,
+      "path": "LICENSES/FastDecoder-NOTICE.txt",
+      "sha256": "4e6bf7f7307d330535c0ab2bc8361b283f36ee9c205edf18befaf10cf9647780"
+    },
+    {
+      "bytes": 1064,
+      "path": "LICENSES/MIT.txt",
+      "sha256": "dfd47cc99fd79cced8e0cab04ed81f70b3d4f2f475a75746b341671bd3991c00"
+    },
+    {
+      "bytes": 11359,
+      "path": "LICENSES/Apache-2.0.txt",
+      "sha256": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac"
+    },
+    {
+      "bytes": 1074,
+      "path": "LICENSES/Descript-MIT.txt",
+      "sha256": "5d7a5f644313f30aad5ef032669ada67efdacefecb2c7d7b875683698bd70e87"
+    }
+  ]
+}

@@ -19,6 +19,10 @@ final class TrialModels {
     // The INT8 graphs share the original weight file.
     private var compactPlans = [TrialModelManifest.Function]()
     private var useBasePlan = false
+    private var allowShortPlan: Bool {
+        distillation?.standalone == true && distillation?.accelerated == true &&
+            ProcessInfo.processInfo.physicalMemory >= 7 * 1024 * 1024 * 1024
+    }
     private(set) var flexibleURL: URL?
     private var padded = [String: URL]()
     var warmedPads = Set<Int>()
@@ -131,7 +135,7 @@ final class TrialModels {
                 }
             }
         }
-        if useCompactPlans || distillation?.accelerated == true, manifest.isINT8, distillation?.compactMemory != true {
+        if useCompactPlans || distillation?.accelerated == true, manifest.isINT8, distillation?.compactMemory != true || allowShortPlan {
             for (frames, context) in [(64, 96), (128, 32)] {
                 if distillation?.accelerated == true && frames != 64 { continue }
                 let name = "dit-f\(frames)k\(context)"
@@ -210,6 +214,18 @@ final class TrialModels {
 
     var cachedShortDecoder: MLModel? {
         cached["decoder1"]?.first { $0.name == "decoder-stage1" && $0.function == "f28" }?.model
+    }
+
+    private var fastWave: FastDecoder?
+
+    func fastDecoder(root: URL) throws -> FastDecoder {
+        if let fastWave { return fastWave }
+        let start = monotonicMS()
+        defer { loadMS += monotonicMS() - start }
+        let url = try IrodoriV5Decoder.fastANE.verifiedGraph(in: root)
+        let decoder = try FastDecoder(url: url)
+        fastWave = decoder
+        return decoder
     }
 
     func resetLoadTimer() {
@@ -326,7 +342,7 @@ final class TrialModels {
         }
         if let slot {
             // Keep the common short and normal shapes ready without retaining every specialization.
-            let keepThird = slot == "dit" && distillation?.accelerated == true && distillation?.compactMemory != true
+            let keepThird = slot == "dit" && distillation?.accelerated == true && (distillation?.compactMemory != true || !compactPlans.isEmpty)
             let limit = slot == "pad" ? padWidths.count
                 : ((keepThird || slot == "decoder1" || slot == "decoder2") ? 3 : 2)
             if entries.count >= limit { entries.removeFirst() }
@@ -424,8 +440,8 @@ struct TrialCondition {
     let id = UUID()
     let tokens: Int
     let state: [Float]
-    let keys: [Float16]
-    let values: [Float16]
+    let keys: Attention
+    let values: Attention
 
     init(prediction: MLFeatureProvider, tokens: Int) throws {
         self.tokens = tokens
@@ -440,45 +456,70 @@ struct TrialCondition {
         let source = encoded.dataPointer.assumingMemoryBound(to: Float16.self)
         let rowStride = strides[strides.count - 2]
         let columnStride = strides[strides.count - 1]
-        state = (0..<(rows * columns)).map { index in
-            Float(source[index / columns * rowStride + index % columns * columnStride])
+        if columnStride == 1 && rowStride == columns {
+            state = (0..<(rows * columns)).map { Float(source[$0]) }
+        } else {
+            state = (0..<(rows * columns)).map { index in
+                Float(source[index / columns * rowStride + index % columns * columnStride])
+            }
         }
-        keys = try Self.pack(trialOutput(prediction, name: "keys"), tokens: tokens)
-        values = try Self.pack(trialOutput(prediction, name: "values"), tokens: tokens)
+        keys = try Attention(trialOutput(prediction, name: "keys"), tokens: tokens)
+        values = try Attention(trialOutput(prediction, name: "values"), tokens: tokens)
     }
 
-    private static func pack(_ array: MLMultiArray, tokens: Int) throws -> [Float16] {
-        let dimensions = array.shape.map(\.intValue)
-        guard array.dataType == .float16, dimensions.count == 4,
-              dimensions[0] == 12, dimensions[1] == 20, dimensions[2] >= tokens, dimensions[3] == 64 else {
-            throw IrodoriV5Error.model("音声条件のモデル出力が一致しません。")
+    // Keep the encoder output alive through the synchronous DiT input copy.
+    // Wide reference tensors are compacted once to avoid retaining unused rows.
+    struct Attention {
+        private let data: MLMultiArray
+        private let strides: [Int]
+        private let tokens: Int
+
+        init(_ array: MLMultiArray, tokens: Int) throws {
+            let shape = array.shape.map(\.intValue)
+            guard array.dataType == .float16, shape.count == 4, shape[0] == 12,
+                  shape[1] == 20, tokens > 0, shape[2] >= tokens, shape[3] == 64 else {
+                throw IrodoriV5Error.model("音声条件のモデル出力が一致しません。")
+            }
+            self.tokens = tokens
+            let sourceStrides = array.strides.map(\.intValue)
+            if shape[2] > 64 && shape[2] > tokens * 2 {
+                let compact = try trialArray([12,20,tokens,64])
+                Self.copy(array, strides: sourceStrides, tokens: tokens, into: compact, width: tokens, offset: 0)
+                data = compact
+                strides = compact.strides.map(\.intValue)
+            } else {
+                data = array
+                strides = sourceStrides
+            }
         }
-        let strides = array.strides.map(\.intValue)
-        let start = array.dataPointer.assumingMemoryBound(to: Float16.self)
-        var packed = [Float16](repeating: 0, count: 12 * 20 * tokens * 64)
-        packed.withUnsafeMutableBufferPointer { buffer in
-            let base = buffer.baseAddress!
+
+        func copy(into output: MLMultiArray, width: Int, offset: Int) {
+            Self.copy(data, strides: strides, tokens: tokens, into: output, width: width, offset: offset)
+        }
+
+        private static func copy(_ data: MLMultiArray, strides: [Int], tokens: Int,
+                                 into output: MLMultiArray, width: Int, offset: Int) {
+            let start = data.dataPointer.assumingMemoryBound(to: Float16.self)
+            let base = output.dataPointer.assumingMemoryBound(to: Float16.self) + offset * 64
             for layer in 0..<12 {
                 for head in 0..<20 {
+                    let source = start + layer * strides[0] + head * strides[1]
+                    let target = base + (layer * 20 + head) * width * 64
                     if strides[2] == 64 && strides[3] == 1 {
-                        let source = start + layer * strides[0] + head * strides[1]
-                        let target = base + (layer * 20 + head) * tokens * 64
-                        memcpy(target, source, tokens * 64 * MemoryLayout<Float16>.stride)
-                        continue
-                    }
-                    for token in 0..<tokens {
-                        let source = start + layer * strides[0] + head * strides[1] + token * strides[2]
-                        let target = base + ((layer * 20 + head) * tokens + token) * 64
-                        if strides[3] == 1 {
-                            memcpy(target, source, 64 * MemoryLayout<Float16>.stride)
-                        } else {
-                            for column in 0..<64 { target[column] = source[column * strides[3]] }
+                        target.update(from: source, count: tokens * 64)
+                    } else {
+                        for token in 0..<tokens {
+                            let row = source + token * strides[2]
+                            if strides[3] == 1 {
+                                (target + token * 64).update(from: row, count: 64)
+                            } else {
+                                for c in 0..<64 { target[token * 64 + c] = row[c * strides[3]] }
+                            }
                         }
                     }
                 }
             }
         }
-        return packed
     }
 }
 

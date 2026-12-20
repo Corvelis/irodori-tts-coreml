@@ -137,7 +137,7 @@ public enum IrodoriV5Audio {
         }
     }
 
-    static func writeWAV(_ samples: [Float], at url: URL) throws {
+    static func writeWAV(_ samples: [Float], at url: URL, sampleRate: Int = IrodoriV5Audio.sampleRate) throws {
         guard !samples.isEmpty, samples.count <= (Int(UInt32.max) - 36) / 2, samples.allSatisfy(\.isFinite) else {
             throw IrodoriV5Error.input("書き出せる音声がありません。")
         }

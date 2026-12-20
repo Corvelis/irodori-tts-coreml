@@ -143,7 +143,7 @@ struct TrialView: View {
                     .disabled(model.busy)
                 }
                 if let metrics = model.metrics {
-                    MetricsCard(metrics: metrics, steps: model.generator.steps, preload: model.measuringPreload,
+                    MetricsCard(metrics: metrics, fastDecoder: model.fastDecoder, steps: model.generator.steps, preload: model.measuringPreload,
                                 playbackMS: model.lastPlaybackMS, draftMS: model.lastDraftMS)
                 }
                 if let synthesis = model.history.synthesis, let total = model.history.includingLoad {
@@ -221,6 +221,23 @@ struct TrialView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("デコーダー").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                if model.installedDecoders.contains(.ane) {
+                    Picker("デコーダー", selection: Binding(get: { model.decoderChoice }, set: model.selectDecoder)) {
+                        Text("標準 · 48 kHz").tag(TrialViewModel.Decoder.original)
+                        Text("Fast Decoder · 24 kHz").tag(TrialViewModel.Decoder.ane)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    Text(model.fastDecoder ? "Aratako · ANE · FP16" : (selected.standalone ? "DeNA" : "Small MF"))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("標準 · 48 kHz")
+                    Text("モデル画面から Fast Decoder（24 kHz）を追加できます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .disabled(model.busy)
@@ -378,7 +395,7 @@ private struct ReferenceBuilder: View {
                             model.saveAsReference(clip, title: title) { dismiss() }
                         }
                     }
-                    MetricsCard(metrics: clip.result.metrics, steps: model.generator.steps)
+                    MetricsCard(metrics: clip.result.metrics, fastDecoder: clip.result.sampleRate == 24000, steps: model.generator.steps)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -457,6 +474,7 @@ private func historyRow(_ title: String, _ summary: SynthesisHistory.Summary) ->
 
 private struct MetricsCard: View {
     let metrics: IrodoriV5Metrics
+    let fastDecoder: Bool
     let steps: Int
     var preload = false
     var playbackMS: Double? = nil
@@ -480,7 +498,7 @@ private struct MetricsCard: View {
                 }
             }
             .foregroundStyle(colorScheme == .dark ? lightIndigo : indigo)
-            Text(String(format: "合成 %.0f ms  ·  音声 %.2f 秒", metrics.synthesisMS, metrics.audioSeconds))
+            Text(String(format: "合成 %.0f ms  ·  音声 %.2f 秒  ·  %d kHz", metrics.synthesisMS, metrics.audioSeconds, fastDecoder ? 24 : 48))
                 .font(.subheadline.monospacedDigit())
             if !preload, let playbackMS {
                 Text(String(format: "タップから再生要求まで %.0f ms", playbackMS))
@@ -515,7 +533,7 @@ private struct MetricsCard: View {
                     if let units = metrics.ditComputeUnits {
                         Text("DiT の実行設定　\(units)").font(.footnote).foregroundStyle(.secondary)
                     }
-                    metric(metrics.flexibleDecoderUsed == true ? "音声デコード · GPU" : "音声デコード", metrics.decoderMS)
+                    metric(fastDecoder ? "Fast · 24 kHz" : metrics.flexibleDecoderUsed == true ? "音声デコード · GPU" : "音声デコード", metrics.decoderMS)
                     Text("\(metrics.segments) 区間  ·  最長 \(metrics.longestTextTokens) トークン")
                         .monospacedDigit()
                     Text("RAMはアプリプロセスの計測値。ピークは20 ms間隔で記録。")

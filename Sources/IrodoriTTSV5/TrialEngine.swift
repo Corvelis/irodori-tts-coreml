@@ -61,6 +61,17 @@ private final class TrialSession {
         primed = true
     }
 
+    private var primedMF = false
+
+    func primeMFForFastDecoder() throws {
+        guard !primedMF, models.distillation == nil,
+              models.manifest.ditFunctions.contains(where: { $0.frames >= 256 }) else { return }
+        // MF shares two resident DiT slots. Warm both lengths on explicit preload
+        // so a short warmup doesn't leave the first long utterance to compile.
+        try dit.primeShapes()
+        primedMF = true
+    }
+
     func text(_ prompt: String, delivery: V5Delivery) throws -> TrialCondition {
         let ids = try tokenizer.encode(prompt, delivery: delivery)
         if let lastText, lastText.ids == ids { return lastText.condition }
@@ -110,8 +121,9 @@ private final class TrialSession {
         let patchSlots = 188
         // The reference condition itself stays cached. Leave room for the
         // language model once the two one-shot encoders have finished.
+        let ephemeral = decoder.conversation || models.distillation?.compactMemory == true
         let codec = try models.model("dacvae_encode_stats", units: .cpuOnly,
-                                     slot: decoder.conversation ? nil : "referenceCodec")
+                                     slot: ephemeral ? nil : "referenceCodec")
         var input = [Float16](repeating: 0, count: patchSlots * 128)
 
         func encode(_ samples: Range<Int>, discard: Int, keep: Int, offset: Int) throws -> Int {
@@ -163,7 +175,7 @@ private final class TrialSession {
         let patches = (frames + 3) / 4
         let flags: [Float16] = (0..<patchSlots).map { $0 < patches ? 1 : 0 }
         let encoder = try models.model("speaker-condition", units: .cpuOnly,
-                                       slot: decoder.conversation ? nil : "speaker")
+                                       slot: ephemeral ? nil : "speaker")
         let result = try encoder.prediction(from: trialProvider([
             "patches": halfArray([1, patchSlots, 128], values: input),
             "mask": halfArray([1, patchSlots], values: flags),
@@ -203,6 +215,7 @@ private final class TrialSession {
 @available(iOS 18.0, macOS 15.0, *)
 public actor IrodoriV5Engine {
     public let modelDirectory: URL
+    private var decoderRoot: URL?
     private let library: IrodoriV5ReferenceLibrary?
     private let componentOverrides: URL?
     private let conversation: Bool
@@ -221,6 +234,15 @@ public actor IrodoriV5Engine {
     /// An explicit configuration takes precedence over standalone model detection.
     public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
                 useWideDecoder: Bool = false, distillation: IrodoriV5Distillation?) {
+        self.init(modelDirectory: modelDirectory, referenceLibrary: referenceLibrary,
+                  useWideDecoder: useWideDecoder, distillation: distillation, decoderStore: nil)
+    }
+
+    /// Pass a separate store when the base model was installed manually.
+    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
+                useWideDecoder: Bool = false, distillation: IrodoriV5Distillation? = nil,
+                decoderStore: IrodoriV5ModelStore?) {
+        self.decoderRoot = decoderStore?.directory
         self.modelDirectory = modelDirectory
         self.library = referenceLibrary
         self.componentOverrides = nil
@@ -274,7 +296,9 @@ public actor IrodoriV5Engine {
                 continue
             }
             try Task.checkCancellation()
-            _ = try session.models.selectDiT(frames: frames, context: text.tokens + extra, preparing: false)
+            let (shape, _) = try session.models.selectDiT(frames: frames, context: text.tokens + extra, preparing: false)
+            try Task.checkCancellation()
+            try session.dit.prepareContext([text, speaker, style].compactMap { $0 }, width: shape.context)
             return
         }
     }
@@ -299,7 +323,9 @@ public actor IrodoriV5Engine {
                             firstSegmentProgress: (@Sendable (IrodoriV5PreloadStage) -> Void)? = nil) throws -> IrodoriV5Result {
         let delivery: V5Delivery = IrodoriV5Markup.matches(in: request.text).isEmpty ? .plain : .markup
         return try synthesize(text: request.text, style: request.style, seed: request.seed, referenceURL: request.referenceURL,
-                              delivery: delivery, splitLongText: true, retainAudio: retainAudio, firstSegmentProgress: firstSegmentProgress)
+                              delivery: delivery, splitLongText: true, retainAudio: retainAudio,
+                              decoder: request.decoder,
+                              firstSegmentProgress: firstSegmentProgress)
     }
 
     /// Releases the session and all cached conditioning before replacing or removing its files.
@@ -331,7 +357,7 @@ public actor IrodoriV5Engine {
 
     private func synthesize(text prompt: String, style instruction: String, seed: UInt32, referenceURL: URL?,
                             delivery: V5Delivery = .plain,
-                            splitLongText: Bool, retainAudio: Bool,
+                            splitLongText: Bool, retainAudio: Bool, decoder: IrodoriV5Decoder = .standard,
                             firstSegmentProgress: (@Sendable (IrodoriV5PreloadStage) -> Void)? = nil) throws -> IrodoriV5Result {
         try Task.checkCancellation()
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -358,6 +384,8 @@ public actor IrodoriV5Engine {
         var durationMS = 0.0
         var ditMS = 0.0
         var decoderMS = 0.0
+        let useFastDecoder = decoder != .standard
+        let rate = useFastDecoder ? 24_000 : IrodoriV5Audio.sampleRate
         try Task.checkCancellation()
         if !retainAudio, distillation?.accelerated == true {
             // Load each shape once on explicit preload. Do not sample any draft audio.
@@ -370,6 +398,10 @@ public actor IrodoriV5Engine {
                     _ = try session.models.selectDiT(frames: width, context: 1, preparing: true)
                 }
             }
+        }
+        if !retainAudio && useFastDecoder && distillation == nil && !useWideDecoder {
+            firstSegmentProgress?(.generation)
+            try session.primeMFForFastDecoder()
         }
         if referenceURL != nil { firstSegmentProgress?(.reference) }
         let speaker = try measure(&referenceMS) {
@@ -417,12 +449,18 @@ public actor IrodoriV5Engine {
                                                           preparing: !retainAudio && segments == 0) }
             }
             try measure(&decoderMS) {
-                if !retainAudio && segments == 0 && session.models.hasPads {
+                if !useFastDecoder && !retainAudio && segments == 0 && session.models.hasPads {
                     firstSegmentProgress?(.decoder(0))
                     try session.decoder.preparePads()
                 }
-                let decoded = try autoreleasepool { try session.decoder.render(latents, progress: firstSegmentProgress) }
-                let segment = decoded.prefix(TrialDiT.trimmedFrames(latents) * 1920)
+                let decoded = try autoreleasepool { () throws -> [Float] in
+                    if useFastDecoder {
+                        firstSegmentProgress?(.decoder(0))
+                        return try session.models.fastDecoder(root: decoderRoot ?? modelDirectory.deletingLastPathComponent()).render(latents)
+                    }
+                    return try session.decoder.render(latents, progress: firstSegmentProgress)
+                }
+                let segment = decoded.prefix(TrialDiT.trimmedFrames(latents) * (rate / 25))
                 guard !segment.isEmpty, segment.allSatisfy(\.isFinite) else {
                     throw IrodoriV5Error.model("有効な音声を生成できませんでした。")
                 }
@@ -437,13 +475,13 @@ public actor IrodoriV5Engine {
         try Task.checkCancellation()
         let load = setupMS + session.models.loadMS
         let synthesis = max(0, monotonicMS() - start - load)
-        let metrics = IrodoriV5Metrics(audioSeconds: Double(sampleCount) / Double(IrodoriV5Audio.sampleRate),
+        let metrics = IrodoriV5Metrics(audioSeconds: Double(sampleCount) / Double(rate),
             synthesisMS: synthesis, loadMS: load, referenceMS: referenceMS,
             textMS: textMS, styleMS: styleMS, durationMS: durationMS, ditMS: ditMS, decoderMS: decoderMS,
             memory: memory.finish(), segments: segments, longestTextTokens: longestTextTokens, latentFrames: latentFrames,
             ditComputeUnits: session.models.ditComputeUnits,
             flexibleDecoderUsed: session.models.usedFlexibleDecoder)
-        return IrodoriV5Result(samples: samples, seed: seed, metrics: metrics)
+        return IrodoriV5Result(samples: samples, seed: seed, metrics: metrics, sampleRate: rate)
     }
 
     public func importReference(from url: URL) throws -> (IrodoriV5Reference, Bool) {
@@ -468,6 +506,12 @@ public actor IrodoriV5Engine {
         }
     }
 
+    /// Read a generated 24 kHz WAV at the encoder's 48 kHz rate, preserving its provenance.
+    public func saveGeneratedReference(from url: URL, title: String, seed: UInt32, style: String?) throws -> IrodoriV5Reference {
+        let audio = try IrodoriV5Audio.readReference(url)
+        return try saveReference(samples: audio.samples, title: title, origin: .generated, seed: seed, style: style)
+    }
+
     public func removeReference(_ reference: IrodoriV5Reference) throws {
         guard let library else { throw IrodoriV5Error.model("参照音声の保存先がありません。") }
         try library.remove(reference)
@@ -481,6 +525,7 @@ import Foundation
 @available(iOS 18.0, macOS 15.0, *)
 public actor IrodoriV5Engine {
     public let modelDirectory: URL
+    private var decoderRoot: URL?
 
     /// On iOS, useWideDecoder enables wider INT8 decoder windows and uses
     /// smaller DiT plans when available. A new input size may need a first load.
@@ -493,6 +538,15 @@ public actor IrodoriV5Engine {
     /// An explicit configuration takes precedence over standalone model detection.
     public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
                 useWideDecoder: Bool = false, distillation: IrodoriV5Distillation?) {
+        self.init(modelDirectory: modelDirectory, referenceLibrary: referenceLibrary,
+                  useWideDecoder: useWideDecoder, distillation: distillation, decoderStore: nil)
+    }
+
+    /// Pass a separate store when the base model was installed manually.
+    public init(modelDirectory: URL, referenceLibrary: IrodoriV5ReferenceLibrary? = nil,
+                useWideDecoder: Bool = false, distillation: IrodoriV5Distillation? = nil,
+                decoderStore: IrodoriV5ModelStore?) {
+        self.decoderRoot = decoderStore?.directory
         self.modelDirectory = modelDirectory
     }
 
@@ -507,6 +561,7 @@ public actor IrodoriV5Engine {
     public func importReference(from url: URL) throws -> (IrodoriV5Reference, Bool) { throw unsupported }
     public func saveReference(samples: [Float], title: String, origin: IrodoriV5Reference.Origin,
                               seed: UInt32?, style: String?) throws -> IrodoriV5Reference { throw unsupported }
+    public func saveGeneratedReference(from url: URL, title: String, seed: UInt32, style: String?) throws -> IrodoriV5Reference { throw unsupported }
     public func removeReference(_ reference: IrodoriV5Reference) throws { throw unsupported }
 }
 #endif

@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ('LICENSES/PDD2-NOTICE.txt', 'LICENSES/PDD2-provenance.json',
+FILES = ('LICENSES/FastDecoder-NOTICE.txt', 'LICENSES/PDD2-NOTICE.txt', 'LICENSES/PDD2-provenance.json',
          'LICENSES/DeNA-NOTICE.txt', 'LICENSES/DeNA-PDD2.txt', 'LICENSES/DeNA-PDD4.txt',
          'LICENSES/DeNA-Decoder.txt', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'LICENSES/Apache-2.0.txt',
          'LICENSES/AudioSeal-MIT.txt', 'LICENSES/MIT.txt', 'LICENSES/ModernBERT-MIT.txt',

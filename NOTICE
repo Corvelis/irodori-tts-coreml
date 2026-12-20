@@ -30,3 +30,5 @@ Preserve the component licenses, attribution and Core ML change notices.
 See THIRD_PARTY_NOTICES.md for the complete component terms.
 
 See LICENSES/PDD2-NOTICE.txt for DeNA PDD2 and distilled decoder attribution and changes.
+
+See LICENSES/FastDecoder-NOTICE.txt for the optional Aratako 24 kHz Fast Decoder.

@@ -84,7 +84,42 @@ final class TrialViewModel: ObservableObject {
     @Published private(set) var installations = [Installation]()
     @Published private(set) var activeModel: Installation?
     var generator: IrodoriV5Distillation.Generator { standalone ? .pdd2 : .mf }
-    var decoder: IrodoriV5Distillation.Decoder { standalone ? .w384 : .original }
+    enum Decoder: String {
+        case original, ane
+        var sdk: IrodoriV5Decoder {
+            switch self {
+            case .original: return .standard
+            case .ane: return .fastANE
+            }
+        }
+        var label: String { self == .ane ? "Fast Decoder" : "48 kHz" }
+    }
+    @Published private(set) var installedDecoders: Set<Decoder> = [.original]
+    @Published private(set) var decoderPartials: [Decoder: UInt64] = [:]
+    @Published private(set) var downloadingDecoder: Decoder?
+    private func refreshDecoders() {
+        installedDecoders = store.installedDecoder(.fastANE) == nil ? [.original] : [.original, .ane]
+        decoderPartials[.ane] = store.partialDecoderBytes(.fastANE)
+        if !installedDecoders.contains(decoderChoice) { selectDecoder(.original) }
+    }
+    @Published private(set) var decoderChoice = UserDefaults.standard.string(forKey: "trialDecoder").flatMap(Decoder.init(rawValue:))
+        ?? .original
+    var fastDecoder: Bool { decoderChoice != .original }
+    private var preloadedDecoders = Set<Decoder>()
+
+    func selectDecoder(_ choice: Decoder) {
+        guard !busy, installedDecoders.contains(choice), decoderChoice != choice else { return }
+        cancelDraft()
+        keepPreviousClip()
+        decoderChoice = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: "trialDecoder")
+        metrics = nil
+        lastPlaybackMS = nil
+        lastDraftMS = nil
+        measuringPreload = false
+        warmed = preloadedDecoders.contains(choice)
+        clearHistory()
+    }
     @Published private(set) var warmed = false
     @Published private(set) var preloadStarted: Date?
     private var draftTask: Task<Void, Never>?
@@ -174,12 +209,12 @@ final class TrialViewModel: ObservableObject {
     }
 
     private func newEngine() -> IrodoriV5Engine {
-        // A Small MF pack always uses its own generator and decoder.
+        // Decoder selection is per request so both settings share the generator session.
         if standalone {
             return IrodoriV5Engine(modelDirectory: models, referenceLibrary: library,
-                distillation: .standalonePDD2(at: models, compactMemory: compactMemory))
+                distillation: .standalonePDD2(at: models, compactMemory: compactMemory), decoderStore: store)
         }
-        return IrodoriV5Engine(modelDirectory: models, referenceLibrary: library)
+        return IrodoriV5Engine(modelDirectory: models, referenceLibrary: library, decoderStore: store)
     }
 
     private func keepPreviousClip() {
@@ -187,7 +222,7 @@ final class TrialViewModel: ObservableObject {
         clearCandidate()
         if let clip = currentClip {
             if let previousClip { try? FileManager.default.removeItem(at: previousClip.url) }
-            previousClip = Preview(label: configurationLabel, seed: clip.result.seed, url: clip.url)
+            previousClip = Preview(label: (activeModel?.label ?? "V5") + (clip.result.sampleRate == 24000 ? " · Fast Decoder" : " · 48 kHz"), seed: clip.result.seed, url: clip.url)
         }
         currentClip = nil
         status = nil
@@ -222,6 +257,7 @@ final class TrialViewModel: ObservableObject {
     private func resetEngine() {
         cancelDraft()
         hasSession = false
+        preloadedDecoders.removeAll()
         lastDraftMS = nil
         lastPlaybackMS = nil
         clearHistory()
@@ -239,6 +275,7 @@ final class TrialViewModel: ObservableObject {
 
     func refreshModels() {
         guard !busy else { return }
+        refreshDecoders()
         let variants: [IrodoriV5ModelKind] = [.mfInt8, .mfFP16, .pdd2]
         let managed = variants.compactMap { store.installed($0) }
         downloaded = Dictionary(uniqueKeysWithValues: managed.map { ($0.variant, $0) })
@@ -305,29 +342,58 @@ final class TrialViewModel: ObservableObject {
     func downloadModel(_ variant: IrodoriV5ModelKind) {
         guard !busy, downloaded[variant] == nil else { return }
         downloading = variant
+        beginDownload(variant.label) { [self] progress in
+            let base = installations.first { $0.format == .mfInt8 }?.url
+            let target = try await store.install(variant, from: modelSource, reusing: base, progress: progress)
+            let selected = activeModel?.format ?? target.variant
+            UserDefaults.standard.set(selected.rawValue, forKey: "trialWeightFormat")
+        }
+    }
+
+    func downloadDecoder(_ choice: Decoder) {
+        guard !busy, !installedDecoders.contains(choice) else { return }
+        downloadingDecoder = choice
+        beginDownload(choice.label) { [self] progress in
+            try await store.installDecoder(choice.sdk, from: modelSource ?? .fastDecoder, progress: progress)
+        }
+    }
+
+    func removeDecoder(_ choice: Decoder) {
+        guard !busy, choice != .original else { return }
+        if decoderChoice == choice { selectDecoder(.original) }
+        _ = run("\(choice.label) を削除中…", refreshStorage: true) { [self] in
+            if installedDecoders.contains(choice) {
+                await engine.unload()
+                resetEngine()
+            }
+            try await store.removeDecoder(choice.sdk)
+            storageMessage = "\(choice.label) を削除しました。"
+        }
+    }
+
+    private func beginDownload(_ label: String,
+        action: @escaping @MainActor (@escaping @Sendable (IrodoriV5DownloadProgress) -> Void) async throws -> Void) {
         downloadProgress = nil
         storageMessage = nil
         let operation = UUID()
         downloadID = operation
-        downloadTask = run("\(variant.label) をダウンロード中…", refreshStorage: true) { [self] in
+        downloadTask = run("\(label) をダウンロード中…", refreshStorage: true) { [self] in
             defer {
+                self.downloadingDecoder = nil
                 self.downloading = nil
                 self.downloadID = nil
                 self.downloadProgress = nil
                 self.downloadTask = nil
             }
             do {
-                let base = self.installations.first { $0.format == .mfInt8 }?.url
-                let target = try await self.store.install(variant, from: self.modelSource, reusing: base) { [weak self] progress in
+                try await action { [weak self] progress in
                     Task { @MainActor in
                         guard let self, self.downloadID == operation,
                               progress.receivedBytes >= (self.downloadProgress?.receivedBytes ?? 0) else { return }
                         self.downloadProgress = progress
                     }
                 }
-                let selected = self.activeModel?.format ?? target.variant
-                UserDefaults.standard.set(selected.rawValue, forKey: "trialWeightFormat")
-                self.storageMessage = "\(variant.label) を取得しました。合成に使えます。"
+                self.storageMessage = "\(label) を取得しました。"
             } catch is CancellationError {
                 self.storageMessage = "ダウンロードを中止しました。完了済みのファイルは再開時に再利用できます。"
             } catch let error as URLError where error.code == .cancelled {
@@ -399,6 +465,7 @@ final class TrialViewModel: ObservableObject {
             case .success(let value):
                 self.metrics = value
                 self.measuringPreload = true
+                self.preloadedDecoders.insert(self.decoderChoice)
                 self.warmed = true
                 self.hasSession = true
                 self.status = String(format: "事前ロード完了（%.1f秒）。別の文章もそのまま合成できます。", value.elapsedMS / 1000)
@@ -441,6 +508,7 @@ final class TrialViewModel: ObservableObject {
         // can be reused. Only abandon the actor when a stage stops responding.
         if timedOut {
             hasSession = false
+            preloadedDecoders.removeAll()
             engine = newEngine()
         }
         status = timedOut
@@ -494,13 +562,18 @@ final class TrialViewModel: ObservableObject {
 
     func saveAsReference(_ clip: Clip, title: String, onSaved: @escaping @MainActor () -> Void = {}) {
         run("参照音声を登録中…") {
-            let limit = IrodoriV5Audio.referenceLimitSeconds * IrodoriV5Audio.sampleRate
-            let samples = Array(clip.result.samples.prefix(limit))
-            let item = try await self.engine.saveReference(samples: samples, title: title, origin: .generated,
-                                                           seed: clip.result.seed, style: clip.style)
+            let limit = IrodoriV5Audio.referenceLimitSeconds * clip.result.sampleRate
+            let item: IrodoriV5Reference
+            if clip.result.sampleRate == IrodoriV5Audio.sampleRate {
+                item = try await self.engine.saveReference(samples: Array(clip.result.samples.prefix(limit)),
+                    title: title, origin: .generated, seed: clip.result.seed, style: clip.style)
+            } else {
+                item = try await self.engine.saveGeneratedReference(from: clip.url, title: title,
+                    seed: clip.result.seed, style: clip.style)
+            }
             self.reloadReferences()
             self.select(item)
-            self.status = samples.count < clip.result.samples.count
+            self.status = limit < clip.result.samples.count
                 ? "生成した音声の先頭30秒を参照に設定しました。"
                 : "生成した音声を参照に設定しました。"
             onSaved()
@@ -563,14 +636,16 @@ final class TrialViewModel: ObservableObject {
         guard let value = UInt32(seed.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw IrodoriV5Error.input("seed は0〜4294967295の整数で指定してください。")
         }
-        return IrodoriV5Request(text: text, style: style, seed: value, referenceURL: reference.map { library.url(for: $0) })
+        var request = IrodoriV5Request(text: text, style: style, seed: value, referenceURL: reference.map { library.url(for: $0) })
+        request.decoder = decoderChoice.sdk
+        return request
     }
 
     private func saveClip(_ result: IrodoriV5Result, style: String, previous: URL?) async throws -> Clip {
         let folder = clipDirectory
         let url = try await Task.detached(priority: .userInitiated) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let new = folder.appendingPathComponent("Irodori-\(result.seed)-\(UUID().uuidString.prefix(6)).wav")
+            let new = folder.appendingPathComponent("Irodori-\(result.sampleRate / 1000)k-\(result.seed)-\(UUID().uuidString.prefix(6)).wav")
             try result.writeWAV(to: new)
             return new
         }.value
