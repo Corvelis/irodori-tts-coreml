@@ -10,6 +10,8 @@ v0.4.1では音声出力は48 kHzのみでした。v0.5.0では、Aratakoさん�
 - **Swift Package**　製品名は `IrodoriTTSV5` です。モデルと同じストアで `try await store.installDecoder(.fastANE)` を一度実行し、エンジンに `decoderStore: store` を渡します。合成ごとに `request.decoder = .fastANE` または `.standard` を選べます。
 - **再生と保存**　24 kHzでは48 kHzより高音域が狭くなります。独自のプレーヤーやWAV出力を使う場合は、サンプルレートに `audio.sampleRate` を指定してください。
 
+**合成速度**　PDD2（省メモリオン）とFast Decoder（24 kHz）を事前ロードし、文章を変えながら各端末で64回測定しました。平均合成RTFは **iPhone 17 Proで0.01345、M2 MacBook Airで0.01327** でした。入力準備を含めると、それぞれ0.01906、0.01763でした。
+
 [実機デモと測定結果](../README.md#fast-decoder) · [Swiftのコード例](V5.md#pdd2でwavを作る) · [出典と変更点](../LICENSES/FastDecoder-NOTICE.txt)
 
 ### v0.5.0 in English
@@ -19,6 +21,8 @@ v0.4.1 supported 48 kHz output only. In v0.5.0, Fast Decoder adds optional **24 
 - **Sample app** — In **Models (モデル)**, tap **Fast Decoder をダウンロード** (about 38 MB). In **Synthesis (合成)**, choose **Fast Decoder · 24 kHz** under **デコーダー**. Removing the decoder restores the default and keeps your models and reference recordings.
 - **Swift Package** — The product remains `IrodoriTTSV5`. Run `try await store.installDecoder(.fastANE)` once on your model store and pass `decoderStore: store` to the engine. Set `request.decoder` to `.fastANE` or `.standard` for each request.
 - **Playback and export** — The 24 kHz output has a narrower frequency range. Use `audio.sampleRate` in custom players and WAV writers.
+
+**Synthesis speed** — With PDD2 in memory-saving mode and Fast Decoder at 24 kHz preloaded, we changed the text on every run. Across 64 runs per device, mean synthesis RTF was **0.01345 on iPhone 17 Pro and 0.01327 on M2 MacBook Air**. Including input preparation, the averages were 0.01906 and 0.01763, respectively.
 
 [Demo and measurements](V5.en.md#fast-decoder) · [Swift example](V5.en.md#generate-wav-files-with-pdd2) · [Credits and conversion notes](../LICENSES/FastDecoder-NOTICE.txt)
 
