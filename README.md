@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/53433ba9-b82a-4567-9c21-b39d7910ffcd
 
 ### iPhone 17 Proでの実機デモ
 
-機内モードでPDD2とFast Decoderを使い、通常の声とささやきで別々の文章を読み上げます。開発版での収録のため、動画の **Fast ANE** は配布版の **Fast Decoder · 24 kHz** にあたります。
+機内モードでPDD2とFast Decoderを使い、通常の声とささやきで別々の文章を読み上げます。
 
 **18秒・音声あり**
 
@@ -61,14 +61,12 @@ https://github.com/user-attachments/assets/3bede01f-0136-4b66-9045-a64d419a5084
 
 ### 文章を変えながら合成したときの速度
 
-PDD2（省メモリオン）とFast Decoder（24 kHz）を事前ロードし、通常の読み上げとささやきを含む16文を4通りのタイミングで合成しました。各端末で参照音声を指定し、seedは11に固定しました。どちらも64回の合成中にモデルの追加ロードはありませんでした。
-
 | 端末 | 平均合成時間 | 平均合成RTF | 入力準備込みの平均RTF | 合成RTFが0.01未満 |
 |---|---:|---:|---:|---:|
 | iPhone 17 Pro | 43.0 ms | **0.01345** | 0.01906 | 20/64回 |
 | M2 MacBook Air | 42.8 ms | **0.01327** | 0.01763 | 21/64回 |
 
-各文を「入力中の準備なし」「編集の200 ms後」「編集の1秒後」「入力準備の完了直後」の4条件で測定しました。RTFは発話ごとに計算してから平均しています。入力準備込みのRTFには、入力準備と合成呼び出しにかかった時間を使い、操作の待ち時間、初回ロード、保存、再生は含めていません。
+PDD2（省メモリオン）とFast Decoderを事前ロードし、参照音声あり・seed 11で測定しました。
 
 [Core MLモデル](https://huggingface.co/AILogDev/Semantic-DACVAE-Japanese-32dim-Fast-Decoder-CoreML) · [Swiftで24 kHzのWAVを保存する](docs/V5.md#pdd2でwavを作る) · [Fast Decoderの出典](LICENSES/FastDecoder-NOTICE.txt)
 
